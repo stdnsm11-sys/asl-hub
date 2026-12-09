@@ -299,7 +299,7 @@ function render() {
   if (r === 'messages') markRead();
   document.body.classList.toggle('grown', !!S.grown);
 }
-function go(route) { S.route = route; render(); window.scrollTo(0, 0); }
+function go(route) { S.route = route; render(); window.scrollTo(0, 0); if (route.name === 'who' && typeof tryUpdate === 'function') tryUpdate(); }
 
 function filteredWords() {
   const q = S.q.trim().toLowerCase();
@@ -2100,9 +2100,49 @@ window.addEventListener('online', updateNet);
 window.addEventListener('offline', updateNet);
 
 /* offline app shell: service worker built by vite-plugin-pwa */
+/* Updates: a new version waits until a safe moment (app just opened, on Who is signing?, or put in
+ * the background), so nobody loses a recording. If the old offline copy is stuck, the offline copy
+ * is cleared (saved words and videos live in IndexedDB and are never touched) and the app reloads once. */
+const BOOTED = Date.now();
+let applyUpdate = null; let stale = null; let swReg = null;
+function safeMoment() {
+  if ($$('#layers > .layer').length || (S.draft && S.draft.pending) || (S.sltDraft && S.sltDraft.media)) return false;
+  return document.visibilityState === 'hidden' || Date.now() - BOOTED < 15000 || S.route.name === 'who';
+}
+async function hardRefresh(build) {
+  const key = 'hub-refreshed-' + build;
+  try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch (e) { return; }
+  try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch (e) { /* ignore */ }
+  try { for (const k of await caches.keys()) await caches['delete'](k); } catch (e) { /* ignore */ }
+  location.reload();
+}
+function tryUpdate() {
+  if (!safeMoment()) return;
+  if (applyUpdate) { const f = applyUpdate; applyUpdate = null; f(true); return; }
+  if (stale && Date.now() - stale.at > 4000) hardRefresh(stale.build);
+}
+async function checkVersion() {
+  if (!navigator.onLine) return;
+  try {
+    const r = await fetch('/version.json', { cache: 'no-store' }); if (!r.ok) return;
+    const { build } = await r.json();
+    if (build && build !== __BUILD_ID__) { if (!stale) stale = { build, at: Date.now() }; if (swReg) swReg.update().catch(() => {}); setTimeout(tryUpdate, 5000); }
+  } catch (e) { /* offline or blocked */ }
+}
+function startUpdates() {
+  const updateSW = registerSW({
+    immediate: true,
+    onOfflineReady() { try { localStorage.setItem('hub-offline-ready', '1'); } catch (e) { /* ignore */ } },
+    onNeedRefresh() { applyUpdate = updateSW; tryUpdate(); },
+    onRegisteredSW(url, reg) { swReg = reg || null; }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (swReg) swReg.update().catch(() => {}); checkVersion(); } else tryUpdate(); });
+  setInterval(() => { if (swReg && navigator.onLine) swReg.update().catch(() => {}); tryUpdate(); }, 30 * 60 * 1000);
+  checkVersion();
+}
 try {
   if ('serviceWorker' in navigator && window.top === window.self) {
-    registerSW({ immediate: true, onOfflineReady() { try { localStorage.setItem('hub-offline-ready', '1'); } catch (e) { /* ignore */ } } });
+    startUpdates();
   }
 } catch (e) { /* not available */ }
 
