@@ -41,7 +41,7 @@ test('Dev Kit: Run all passes every feature and leaves real data alone', async (
   await page.getByRole('button', { name: 'Run all' }).click();
   await expect(page.getByRole('button', { name: 'Run all' })).toBeEnabled({ timeout: 170000 });
   const rows = await page.locator('.dk-suite').evaluateAll((ls) => ls.map((l) => [l.dataset.id, l.className, l.innerText.replace(/\s+/g, ' ').slice(0, 400)]));
-  const failed = rows.filter(([id, cls]) => !/dk-(pass|warn)/.test(cls) && !(id === 'video' && browserName !== 'chromium'));
+  const failed = rows.filter(([id, cls]) => !/dk-(pass|warn)/.test(cls) && !(['video', 'feedback'].includes(id) && browserName !== 'chromium'));
   expect(failed, JSON.stringify(failed, null, 1)).toEqual([]);
   if (browserName === 'chromium') {
     await page.getByRole('button', { name: 'Copy report' }).click();

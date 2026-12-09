@@ -6,6 +6,13 @@ import { SANDBOX_DB } from '../db.js';
 
 const PIN = '1234';
 const snap = () => snapshot(indexedDB, SANDBOX_DB);
+function putRec(store, rec) {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(SANDBOX_DB);
+    r.onerror = () => rej(r.error);
+    r.onsuccess = () => { const db = r.result; const t = db.transaction(store, 'readwrite'); t.objectStore(store).put(rec); t.oncomplete = () => { db.close(); res(); }; t.onerror = () => { db.close(); rej(t.error); }; };
+  });
+}
 function readAll(store) {
   return new Promise((res, rej) => {
     const r = indexedDB.open(SANDBOX_DB);
@@ -240,6 +247,59 @@ export const SUITES = [
       await d.el('#iepBody');
       const txt = d.$('#iepBody').innerText;
       expect(/Signs logged\s*4/.test(txt) && /Different words\s*3/.test(txt), txt.slice(0, 200));
+      await d.tap('Close');
+    });
+  } },
+
+  { id: 'feedback', name: 'Signed teacher feedback (camera)', camera: true, run: async (t, d) => {
+    await putRec('attempts', { id: 'a_new', profileId: 'p_demo1', at: new Date().toISOString(), result: 'got', toTeacher: true, mediaId: 'm_att1', posterId: null, status: 'new', note: '', wordId: 'w_more', phraseId: null, label: 'more' });
+    await pickA(d);
+    await unlock(d);
+    await t.step('Review shows the practice recording to check', async () => { await d.text('practiced “more”'); await d.button(/Record signed feedback/); });
+    await t.step('Record a short signed feedback video', async () => {
+      await d.tap(/Record signed feedback/);
+      await d.waitFor(() => d.$('#shutter') && !d.$('#shutter').disabled, 'the camera to start (allow the camera if asked)', 20000);
+      d.$('#shutter').click();
+      await d.text('Feedback ready', 20000);
+    });
+    await t.step('Checked saves the feedback with the recording', async () => {
+      await d.tap(/^Checked$/); await d.text('Saved. The student will see this.');
+      const a = (await readAll('attempts')).find((x) => x.id === 'a_new');
+      expect(a && a.status === 'checked' && a.feedbackMediaId && a.fbSeen === false, JSON.stringify(a));
+    });
+    await t.step('Feedback video stays small (8 seconds at most)', async () => {
+      const a = (await readAll('attempts')).find((x) => x.id === 'a_new');
+      const m = (await readAll('media')).find((x) => x.id === a.feedbackMediaId);
+      const kb = m.data.byteLength / 1024; t.note(`${kb.toFixed(0)} KB`);
+      expect(kb < 2600, `${kb.toFixed(0)} KB is bigger than expected`);
+    });
+    await d.tap(/^Back to/);
+    await t.step('Home shows a sign on Practice: feedback to watch', async () => { await d.el('h1.hi'); expect(!!d.$('[data-act="go-practice"] .badge'), 'No sign on Practice'); });
+    await t.step('Practice: tap Watch to see the teacher', async () => {
+      await d.tap('Practice');
+      await d.tap(/Watch my teacher: more/);
+      await d.waitFor(() => d.$('.layer video'), 'the feedback video');
+      await d.tap('Done');
+    });
+    await t.step('Once watched, the sign on Home goes away', async () => {
+      await d.tap('Home'); await d.el('h1.hi');
+      expect(!d.$('[data-act="go-practice"] .badge'), 'Sign still showing');
+      const a = (await readAll('attempts')).find((x) => x.id === 'a_new'); expect(a.fbSeen === true, 'Not marked as watched');
+    });
+  } },
+
+  { id: 'focuspractice', name: 'Practice my This week words', run: async (t, d) => {
+    await pickA(d);
+    await t.step('No This week practice before anything is starred', async () => { await d.tap('Practice'); await d.el('main h1'); expect(!d.buttons(/^This week/).length, 'Showing already'); await d.tap('Home'); });
+    await d.tap('My Dictionary'); await d.tap('apple');
+    d.$('details.adult').open = true; await sleep(100);
+    await d.tap(/Star for This week/); await d.el('input.bigin'); await d.fill('input.bigin', PIN); await d.submit('input.bigin');
+    await d.text('Starred for This week.');
+    await d.tap('Home');
+    await t.step('Practice has a This week tile', async () => { await d.tap('Practice'); await d.button(/^This week/); });
+    await t.step('One tap starts Sign it back with the This week words', async () => {
+      await d.tap(/^This week/);
+      await d.waitFor(() => d.$('.gplay h2') && d.$('.gplay h2').textContent.includes('This week'), 'the practice player');
       await d.tap('Close');
     });
   } },

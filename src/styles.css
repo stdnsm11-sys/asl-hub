@@ -345,3 +345,5 @@ body.np .pbn{display:none}
 .iepcols{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 18px}
 .iep ul{margin:0;padding-left:20px}
 @media print{#print.iep{font-size:12pt}#print.iep h1{font-size:20pt}#print.iep .iepstats>div{border:1.5pt solid #000}}
+/* Phase 4: signed teacher feedback */
+.setrow.fbnew{background:#FFF4D6;border-radius:12px;padding-left:10px;padding-right:10px}

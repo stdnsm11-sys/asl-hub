@@ -1358,7 +1358,7 @@ function viewHome() {
   const tiles = [
     tile('go-dict', 'book', 'My Dictionary'),
     tile('go-phrases', 'video', 'My phrases'),
-    tile('go-practice', 'star', 'Practice'),
+    tile('go-practice', 'star', 'Practice', unseenFeedback().filter((a) => a.feedbackMediaId).length ? `<span class="badge big" aria-label="Teacher feedback to watch">${icon('play', 22)}</span>` : ''),
     showsProjects(pr) ? tile('go-projects', 'folder', 'My projects') : '',
     showsMessages(pr) ? tile('go-messages', 'sentence', 'Messages', unread ? `<span class="badge big" aria-label="${unread} new">${unread}</span>` : '') : ''
   ].join('');
@@ -1529,12 +1529,17 @@ async function logAttempt(o) {
 function viewPractice() {
   const n = signed().length; const wk = rangeStart('week');
   const wkA = S.attempts.filter((a) => new Date(a.at) >= wk); const gotN = wkA.filter((a) => a.result === 'got').length;
-  const fb = S.attempts.filter((a) => a.toTeacher && (a.status === 'checked' || a.status === 'again')).sort(byNewest).slice(0, 6);
+  const fb = S.attempts.filter((a) => a.toTeacher && (a.status === 'checked' || a.status === 'again')).sort((a, b) => (b.reviewedAt || b.at).localeCompare(a.reviewedAt || a.at)).slice(0, 6);
+  const nFocus = focusWords().filter((w) => coverOf(w)).length;
+  // written feedback counts as seen once Practice is opened; a video counts once it is watched
+  for (const a of fb) if (a.fbSeen === false && !a.feedbackMediaId) { a.fbSeen = true; putOne('attempts', a).catch(() => {}); }
+  const fbRow = (a) => `<div class="setrow ${a.feedbackMediaId && a.fbSeen === false ? 'fbnew' : ''}"><span><b>${esc(a.label || 'Practice')}</b><small>${a.status === 'checked' ? 'Checked. Nice work!' : 'Keep practicing.'}${a.note ? ' ' + esc(a.note) : ''}</small></span>
+    ${a.feedbackMediaId ? `<button class="btn ${a.fbSeen === false ? 'primary' : ''}" data-act="fb-play" data-id="${a.id}" aria-label="Watch my teacher: ${esc(a.label || 'Practice')}">${icon('play', 20)} Watch</button>` : `<span class="${a.status === 'checked' ? 'ok' : 'muted'}">${a.status === 'checked' ? icon('check', 20) : ''}</span>`}</div>`;
   const tile = (act, ic, title, sub, on) => `<button class="ptile" data-act="${act}" ${on ? '' : 'disabled'}><span style="color:var(--blue)">${icon(ic, 30)}</span><h3>${title}</h3><span class="muted">${sub}</span></button>`;
   return `<h1>Practice</h1><p class="muted">Practice the signs you made. Everything stays on this device.</p>
-  <div class="ptiles">${tile('game-sign', 'video', 'Sign it back', n ? 'See the word, sign it, and compare with my sign.' : 'Make a word with a sign first.', n > 0)}${tile('game-which', 'search', 'Which word?', n >= 2 ? 'Watch a sign and pick the word.' : 'Needs 2 words with signs.', n >= 2)}${tile('game-phrase', 'play', 'My phrases', S.phrases.length ? 'Sign my phrases back.' : 'Make a phrase first.', S.phrases.length > 0)}</div>
+  <div class="ptiles">${nFocus ? tile('game-focus', 'star', 'This week', `Sign my ${nFocus} This week word${nFocus === 1 ? '' : 's'}.`, true) : ''}${tile('game-sign', 'video', 'Sign it back', n ? 'See the word, sign it, and compare with my sign.' : 'Make a word with a sign first.', n > 0)}${tile('game-which', 'search', 'Which word?', n >= 2 ? 'Watch a sign and pick the word.' : 'Needs 2 words with signs.', n >= 2)}${tile('game-phrase', 'play', 'My phrases', S.phrases.length ? 'Sign my phrases back.' : 'Make a phrase first.', S.phrases.length > 0)}</div>
   <div class="cols2" style="margin-top:18px"><div class="panel"><h2>This week</h2><div class="stats"><div class="stat"><span>Tries</span><b>${wkA.length}</b></div><div class="stat"><span>Got it</span><b>${gotN}</b></div></div></div>
-  <div class="panel"><h2>From my teacher</h2>${fb.length ? fb.map((a) => `<div class="setrow"><span><b>${esc(a.label || 'Practice')}</b><small>${a.status === 'checked' ? 'Checked. Nice work!' : 'Keep practicing.'}${a.note ? ' ' + esc(a.note) : ''}</small></span><span class="${a.status === 'checked' ? 'ok' : 'muted'}">${a.status === 'checked' ? icon('check', 20) : ''}</span></div>`).join('') : '<p class="muted" style="margin:6px 0">Send a practice recording to your teacher to get feedback.</p>'}</div></div>
+  <div class="panel"><h2>From my teacher</h2>${fb.length ? fb.map(fbRow).join('') : '<p class="muted" style="margin:6px 0">Send a practice recording to your teacher to get feedback.</p>'}</div></div>
 `;
 }
 /* ----- built-in pictures: offline, nothing fetched from outside ----- */
@@ -1615,7 +1620,7 @@ function practiceSetup(kind) {
   const titles = { sign: 'Sign it back', which: 'Which word?', phrase: 'My phrases' };
   const el = openLayer(`<div class="sheet"><h2>${titles[kind]}</h2>
     <label class="setrow"><span><b>Show the picture</b><small>Flash card picture for each card.</small></span><input type="checkbox" class="sw" id="pPic" ${st.practicePic ? 'checked' : ''}></label>
-    <label class="setrow"><span><b>Show the written word</b><small>Turn off for students who cannot read print yet.</small></span><input type="checkbox" class="sw" id="pPrint" ${st.practicePrint ? 'checked' : ''}></label>
+    <label class="setrow"><span><b>Show the written word</b><small>Turn off for students who cannot read print yet.</small></span><input type="checkbox" class="sw" id="pPrint" ${st.practicePrint && !st.hidePrint ? 'checked' : ''}></label>
     <label class="setrow"><span><b>How many cards</b></span><select id="pCount" class="sel">${[3, 5, 8, 10].map((n) => `<option ${+st.practiceCount === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
     <div id="pWarn" class="hint" hidden></div>
     <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-m="no">Cancel</button><button class="btn primary big" data-m="go">${icon('play')} Start</button></div></div>`);
@@ -1734,6 +1739,14 @@ function openWhichWord(words, title, opts = { pic: true, print: true }) {
 }
 
 /* ----- grown-up review ----- */
+/* ----- signed teacher feedback: a short video the student watches on Practice ----- */
+const FB_SECONDS = 8;
+function fbDraftHTML(id) {
+  const d = S.review && S.review.fb && S.review.fb[id];
+  if (!d) return `<button class="btn" data-act="rv-fb" data-id="${id}">${icon('video')} Record signed feedback (up to ${FB_SECONDS} seconds)</button>`;
+  return `<div class="row"><div class="media k-video rvmedia" style="max-width:260px"><video src="${d.url}" controls playsinline muted></video></div><span class="ok">${icon('check', 18)} Feedback ready. It is saved when you tap Checked or Keep practicing.</span><button class="btn ghost" data-act="rv-fb-clear" data-id="${id}">Remove</button></div>`;
+}
+const unseenFeedback = () => S.attempts.filter((a) => a.fbSeen === false && (a.status === 'checked' || a.status === 'again'));
 function viewReview() {
   const pendMsgs = S.messages.filter((m) => m.status === 'pending').sort(byOldest);
   const pendAtt = ((S.review && S.review.attempts) || []).filter((a) => a.toTeacher && a.status === 'new' && a.mediaId).sort(byOldest);
@@ -1744,6 +1757,7 @@ function viewReview() {
   const attItem = (a) => { const s = who(a.profileId); return `<article class="msg"><div class="row">${avatar(s, 40)}<div><b>${esc(s.name)}</b> <span class="muted">practiced “${esc(a.label || '')}” · ${fmtDate(a.at)}</span></div></div>
     <div class="media k-video rvmedia"><video controls playsinline data-media="${a.mediaId}" ${a.posterId ? `data-poster="${a.posterId}"` : ''}></video></div>
     <label class="stack"><span class="lbl">Note for the student (optional)</span><input class="txt" id="note-${a.id}" maxlength="140" autocomplete="off"></label>
+    <div class="stack" id="fb-${a.id}">${fbDraftHTML(a.id)}</div>
     <div class="row"><button class="btn blue" data-act="rv-ok" data-id="${a.id}">${icon('check')} Checked</button><button class="btn" data-act="rv-again" data-id="${a.id}">Keep practicing</button><button class="btn danger" data-act="rv-del" data-id="${a.id}">${icon('trash')} Delete</button></div></article>`; };
   return `<h1>Review</h1>
   <h2 style="margin-top:14px">Messages waiting (${pendMsgs.length})</h2><div class="msgs">${pendMsgs.length ? pendMsgs.map(msgItem).join('') : '<p class="muted">Nothing waiting.</p>'}</div>
@@ -1818,9 +1832,40 @@ document.addEventListener('click', async (e) => {
     }
     case 'rv-ok': case 'rv-again': {
       const x = S.review.attempts.find((y) => y.id === b.dataset.id); if (!x) return;
-      x.status = a === 'rv-ok' ? 'checked' : 'again'; x.note = ($('#note-' + x.id) || {}).value || ''; await putOne('attempts', x);
+      const fb = S.review.fb && S.review.fb[x.id];
+      try {
+        if (fb) { x.feedbackMediaId = await putMedia(fb.blob); if (fb.poster instanceof Blob) x.feedbackPosterId = await putMedia(fb.poster); URL.revokeObjectURL(fb.url); delete S.review.fb[x.id]; }
+        x.status = a === 'rv-ok' ? 'checked' : 'again'; x.note = ($('#note-' + x.id) || {}).value || ''; x.fbSeen = false; x.reviewedAt = now();
+        await putOne('attempts', x);
+      } catch (err) { toast('Could not save. ' + saveWhy(err)); break; }
       const mine = S.attempts.find((y) => y.id === x.id); if (mine) Object.assign(mine, x);
       toast('Saved. The student will see this.'); render(); break;
+    }
+    case 'rv-fb': {
+      const cap = await captureFlow('video', { len: FB_SECONDS }); if (!cap) break;
+      S.review.fb = S.review.fb || {};
+      const old = S.review.fb[b.dataset.id]; if (old) URL.revokeObjectURL(old.url);
+      S.review.fb[b.dataset.id] = Object.assign({}, cap, { url: URL.createObjectURL(cap.blob) });
+      const box = $('#fb-' + b.dataset.id); if (box) box.innerHTML = fbDraftHTML(b.dataset.id);
+      break;
+    }
+    case 'rv-fb-clear': {
+      const d = S.review.fb && S.review.fb[b.dataset.id]; if (d) { URL.revokeObjectURL(d.url); delete S.review.fb[b.dataset.id]; }
+      const box = $('#fb-' + b.dataset.id); if (box) box.innerHTML = fbDraftHTML(b.dataset.id);
+      break;
+    }
+    case 'fb-play': {
+      const x = S.attempts.find((y) => y.id === b.dataset.id); if (!x || !x.feedbackMediaId) break;
+      const el = openLayer(`<div class="sheet"><h2>${icon('star', 24)} From my teacher</h2><div class="bigcard vwrap"><div class="media k-video"><video controls playsinline autoplay muted data-media="${x.feedbackMediaId}" ${x.feedbackPosterId ? `data-poster="${x.feedbackPosterId}"` : ''}></video></div>${vctlHTML()}</div>${x.note ? `<p class="msgtext">${esc(x.note)}</p>` : ''}<button class="btn primary big" data-m="close">Done</button></div>`);
+      hydrate(el);
+      el.addEventListener('click', (ev) => { if (ev.target.closest('[data-m="close"]')) { closeLayer(el); render(); } });
+      if (x.fbSeen === false) { x.fbSeen = true; putOne('attempts', x).catch(() => {}); }
+      break;
+    }
+    case 'game-focus': {
+      const st = S.settings; const ws = shuffle(focusWords().filter((w) => coverOf(w)));
+      if (ws.length) openSignBack(ws.map((x) => ({ word: x })), 'This week', { pic: st.practicePic, print: st.practicePrint && !st.hidePrint, count: ws.length });
+      break;
     }
     case 'rv-del': {
       const x = S.review.attempts.find((y) => y.id === b.dataset.id); if (!x) return;
