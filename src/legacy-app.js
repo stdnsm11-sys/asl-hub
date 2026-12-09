@@ -4,6 +4,9 @@ import { makePinRecord, checkPin } from './pin.js';
 import { SANDBOX } from './db.js';
 import { PICTURES, bestMatches, pictureBlob } from './pictures.js';
 import { makeZip, readZip } from './zip.js';
+import { seedTour, startTour } from './tour.js';
+const TOUR = /[?&]tour=1/.test(location.search);
+if (TOUR && !SANDBOX) location.replace('/?sandbox=1&tour=1');
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -294,7 +297,7 @@ function render() {
   let html;
   if (S.dbError) html = `<div class="panel"><h2>Saving is turned off</h2><p>This browser blocked storage (${esc(S.dbError)}). If this is a private window, open the app in a normal window.</p></div>`;
   else html = ({ who: viewWho, home: viewHome, dict: viewDict, word: viewWord, new: viewNew, phrases: viewPhrases, phrase: viewPhrase, practice: viewPractice, review: viewReview, manage: viewManage, messages: viewMessages, projects: viewProjects, project: viewProject, slt: viewSlt, sltNew: viewSltNew, sltQuick: viewSltQuick, settings: viewSettings }[r] || viewHome)();
-  $('#app').innerHTML = (SANDBOX ? '<div class="sandboxbar">Test copy · made-up students</div>' : '') + topbar() + `<main id="main">${S.grown ? backupBanner() : ''}${html}</main>` + devkitButton();
+  $('#app').innerHTML = (SANDBOX ? `<div class="sandboxbar">${window.top === window.self ? 'Practice copy · made-up students · <a href="/">Back to my app</a>' : 'Test copy · made-up students'}</div>` : '') + topbar() + `<main id="main">${S.grown ? backupBanner() : ''}${html}</main>` + devkitButton();
   hydrate($('#app'));
   if (r === 'settings') fillStorageInfo();
   if (r === 'messages') markRead();
@@ -667,6 +670,7 @@ function viewSettings() {
       <div class="panel"><h2>Offline &amp; storage</h2>
         <p class="muted" style="margin:6px 0">Words, phrases, messages, drawings, photos, videos, projects and tracking logs are saved <b>on this device</b> as soon as they're made. No internet is needed to capture or save.</p>
         <div class="setrow"><span><b>Connection</b><small>${navigator.onLine ? 'Online now.' : 'Offline now. Everything still saves.'}</small></span><span class="net ${navigator.onLine ? 'on' : 'off'}">${navigator.onLine ? 'Online' : 'Offline'}</span></div>
+        ${SANDBOX ? '' : `<div class="setrow"><span><b>Tour of what's new</b><small>A short walk through every change from the old app, and why it helps. Runs on made-up students.</small></span><a class="btn primary" href="/?sandbox=1&tour=1">Start the tour</a></div>`}
         ${SANDBOX ? '' : `<div class="setrow"><span><b><span aria-hidden="true">🩺</span> Dev Kit tester</b><small>Tests every feature, or one at a time, on made-up students. Real student work is never touched. The report sends itself when it's done.</small></span><button class="btn primary" data-act="selfcheck">Open the tester</button></div>`}
         <div class="setrow"><span><b>Works without internet</b><small id="offlineState">Checking…</small></span></div>
         <div class="setrow"><span><b>Saved data</b><small id="schemaState">Checking…</small></span></div>
@@ -2251,4 +2255,23 @@ try {
   }
 } catch (e) { /* not available */ }
 
-load();
+const tourApi = {
+  async student(route, id) {
+    S.grown = false; S.adultUntil = 0;
+    if (S.profileId !== 'p_demo1') await activateProfile('p_demo1');
+    S.dictMode = 'words'; S.focusOnly = false;
+    go(id ? { name: route, id } : { name: route });
+  },
+  async grown(route) {
+    if (S.profileId !== 'p_demo1') await activateProfile('p_demo1');
+    S.grown = true; S.adultUntil = Date.now() + 3600e3;
+    if (route === 'review') S.review = { attempts: await getAll('attempts') };
+    go({ name: route });
+  },
+  done() { S.grown = false; S.adultUntil = 0; go({ name: 'who' }); }
+};
+(async () => {
+  if (TOUR && SANDBOX) { try { await seedTour(); } catch (e) { /* the app still opens */ } }
+  await load();
+  if (TOUR && SANDBOX) startTour(tourApi);
+})();

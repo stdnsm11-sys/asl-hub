@@ -347,3 +347,18 @@ body.np .pbn{display:none}
 @media print{#print.iep{font-size:12pt}#print.iep h1{font-size:20pt}#print.iep .iepstats>div{border:1.5pt solid #000}}
 /* Phase 4: signed teacher feedback */
 .setrow.fbnew{background:#FFF4D6;border-radius:12px;padding-left:10px;padding-right:10px}
+/* What's new tour */
+.sandboxbar a{color:inherit;text-decoration:underline;margin-left:6px}
+.tourshade{position:fixed;inset:0;background:rgba(20,22,30,.45);z-index:80}
+.tourshade.clear{background:transparent}
+.tourring{position:fixed;z-index:81;border-radius:16px;box-shadow:0 0 0 4px #E0A100,0 0 0 9999px rgba(20,22,30,.45);pointer-events:none;transition:all .2s}
+body.rm .tourring{transition:none}
+.tourcard{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:82;width:min(680px,calc(100vw - 24px));max-height:60vh;overflow:auto;background:var(--card);color:var(--ink);border-radius:20px;padding:18px 20px;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.tourcard.top{bottom:auto;top:16px}
+.tourcard h2{margin:2px 0 8px}
+.tourcard p{margin:6px 0;font-size:1.05rem}
+.tourcount{font-weight:700;color:var(--muted);font-size:.9rem}
+.tourwas{color:var(--muted)}
+.tourwhy{background:#FFF4D6;color:#3A2A00;border-radius:12px;padding:8px 10px}
+.tourbtns{display:flex;gap:8px;align-items:center;margin-top:10px}
+.tourbtns span{flex:1}
