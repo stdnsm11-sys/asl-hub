@@ -50,7 +50,7 @@ export async function seedTour() {
 
 /* Each step: what to open, what to ring, and the story. `was` is the old app; `why` is the point. */
 export const STEPS = [
-  { title: 'Welcome to the new ASL Hub', now: 'This is a practice copy with two made-up students. Tap Next to see each change on the real screens.', why: 'Nothing here touches your classroom app or your students. You can tap around freely after the tour.', open: (a) => a.student('home') },
+  { title: 'Welcome to the new ASL Hub', now: (a) => a.demo ? 'This is a practice copy with two made-up students. Tap Next to see each change on the real screens.' : 'This tour walks through each change on your own screens. Tap Next to go on, or Exit tour at any time.', why: (a) => a.demo ? 'Nothing here touches your classroom app or your students. You can tap around freely after the tour.' : 'The tour only looks. It never changes, adds or deletes anything.', open: (a) => a.student('home') },
   { title: 'Big picture tiles on Home', was: 'Seven text tabs across the top, including Tracking and Settings.', now: 'A few big picture tiles: My Dictionary, Practice, My projects and Messages.', why: 'Students who can\'t read yet can find their way by picture, and there are fewer places to get lost.', target: '.bigtiles', open: (a) => a.student('home') },
   { title: 'Grown-up tools stay behind the padlock', was: 'Tracking and Settings sat right next to the student tabs, and the PIN was saved as plain text.', now: 'One small padlock opens the Grown-up area. The PIN is stored scrambled.', why: 'Students can\'t wander into tracking or settings, and the PIN can\'t be read off the iPad.', target: '.lockbtn', open: (a) => a.student('home') },
   { title: 'One Grown-up area', now: 'Review, Tracking, Manage and Settings & backups, all in one place with a big "Back to student" button.', why: 'Everything you need as the teacher is together, and handing the iPad back takes one tap.', target: '.grownbar .tabs', open: (a) => a.grown('review') },
@@ -64,7 +64,7 @@ export const STEPS = [
   { title: 'IEP summary, ready to print', was: 'You had to export a spreadsheet and work out the numbers yourself.', now: 'Reports has Print IEP summary: signs logged, different words, % spontaneous, why they signed, where and with whom.', why: 'Progress data for IEP meetings in one tap.', target: '[data-act="slt-iep"]', open: (a) => a.grown('slt') },
   { title: 'A ready-made setup per student', was: 'About 17 separate switches to set up for each student.', now: 'Pick Pre-reader, Beginning reader or Older student in Manage. You can still fine-tune any switch.', why: 'Setting up a new student takes one tap, and each student gets a screen that fits them.', target: '[data-act="preset"]', open: (a) => a.grown('manage') },
   { title: 'Backups that are easy to keep', was: 'Backups were one giant text file that could be slow on an iPad.', now: 'Back up makes one smaller .zip and opens the iPad Share sheet: Save to Files or AirDrop. A reminder shows after 7 days. You can also add students from another iPad.', why: 'Your students\' work is much safer, and moving it to a new iPad is simple.', target: '[data-act="backup"]', open: (a) => a.grown('settings') },
-  { title: 'That\'s the tour!', now: 'Tap Finish and try anything you like on the made-up students: star a word, log a sign, record feedback.', why: 'When you\'re happy with it, your students\' work moves over to the new version with nothing lost. A backup comes first.', open: (a) => a.student('home') }
+  { title: 'That\'s the tour!', now: (a) => a.demo ? 'Tap Finish and try anything you like on the made-up students: star a word, log a sign, record feedback.' : 'Tap Finish to start using it. You can take this tour again any time from Settings & backups.', why: (a) => a.demo ? 'When you\'re happy with it, your students\' work moves over to the new version with nothing lost. A backup comes first.' : 'Everything you had is still here. The new version just makes it simpler and safer.', open: (a) => a.student('home') }
 ];
 
 export function startTour(api) {
@@ -75,7 +75,7 @@ export function startTour(api) {
   document.body.append(shade, ring, card);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const place = () => {
-    const st = STEPS[i]; const el = st.target && document.querySelector(st.target);
+    const st = STEPS[i]; const el = st.target && [...document.querySelectorAll(st.target)].find((x) => x.offsetParent !== null);
     if (el) {
       el.scrollIntoView({ block: 'center' });
       const r = el.getBoundingClientRect(); const pad = 8;
@@ -86,10 +86,14 @@ export function startTour(api) {
   };
   const show = async () => {
     busy = true; const st = STEPS[i];
-    await st.open(api); await new Promise((r) => setTimeout(r, 120));
+    const txt = (v) => typeof v === 'function' ? v(api) : v;
+    shade.hidden = ring.hidden = card.hidden = true;
+    try { await st.open(api); } catch (e) { /* keep going: the card still explains the change */ }
+    await new Promise((r) => setTimeout(r, 150));
+    shade.hidden = card.hidden = false;
     card.innerHTML = `<div class="tourcount">${i + 1} of ${STEPS.length}</div><h2>${esc(st.title)}</h2>
-      ${st.was ? `<p class="tourwas"><b>Before:</b> ${esc(st.was)}</p>` : ''}<p class="tournow">${st.was ? '<b>Now:</b> ' : ''}${esc(st.now)}</p>
-      <p class="tourwhy"><b>Why it's better:</b> ${esc(st.why)}</p>
+      ${st.was ? `<p class="tourwas"><b>Before:</b> ${esc(st.was)}</p>` : ''}<p class="tournow">${st.was ? '<b>Now:</b> ' : ''}${esc(txt(st.now))}</p>
+      <p class="tourwhy"><b>Why it's better:</b> ${esc(txt(st.why))}</p>
       <div class="tourbtns"><button class="btn ghost" data-t="end">${i === STEPS.length - 1 ? '' : 'Exit tour'}</button><span></span>
       ${i ? '<button class="btn" data-t="back">Back</button>' : ''}<button class="btn primary big" data-t="next">${i === STEPS.length - 1 ? 'Finish' : 'Next'}</button></div>`;
     if (i === STEPS.length - 1) card.querySelector('[data-t="end"]').remove();

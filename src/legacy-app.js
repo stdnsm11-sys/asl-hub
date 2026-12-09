@@ -6,7 +6,6 @@ import { PICTURES, bestMatches, pictureBlob } from './pictures.js';
 import { makeZip, readZip } from './zip.js';
 import { seedTour, startTour } from './tour.js';
 const TOUR = /[?&]tour=1/.test(location.search);
-if (TOUR && !SANDBOX) location.replace('/?sandbox=1&tour=1');
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -670,7 +669,7 @@ function viewSettings() {
       <div class="panel"><h2>Offline &amp; storage</h2>
         <p class="muted" style="margin:6px 0">Words, phrases, messages, drawings, photos, videos, projects and tracking logs are saved <b>on this device</b> as soon as they're made. No internet is needed to capture or save.</p>
         <div class="setrow"><span><b>Connection</b><small>${navigator.onLine ? 'Online now.' : 'Offline now. Everything still saves.'}</small></span><span class="net ${navigator.onLine ? 'on' : 'off'}">${navigator.onLine ? 'Online' : 'Offline'}</span></div>
-        ${SANDBOX ? '' : `<div class="setrow"><span><b>Tour of what's new</b><small>A short walk through every change from the old app, and why it helps. Runs on made-up students.</small></span><a class="btn primary" href="/?sandbox=1&tour=1">Start the tour</a></div>`}
+        ${SANDBOX ? '' : `<div class="setrow"><span><b>Tour of what's new</b><small>A short walk through every change from the old app, and why it helps. It only looks and never changes anything. <a href="/?sandbox=1&tour=1">Practice copy with made-up students</a></small></span><button class="btn primary" data-act="tour">Start the tour</button></div>`}
         ${SANDBOX ? '' : `<div class="setrow"><span><b><span aria-hidden="true">🩺</span> Dev Kit tester</b><small>Tests every feature, or one at a time, on made-up students. Real student work is never touched. The report sends itself when it's done.</small></span><button class="btn primary" data-act="selfcheck">Open the tester</button></div>`}
         <div class="setrow"><span><b>Works without internet</b><small id="offlineState">Checking…</small></span></div>
         <div class="setrow"><span><b>Saved data</b><small id="schemaState">Checking…</small></span></div>
@@ -1842,6 +1841,7 @@ document.addEventListener('click', async (e) => {
     case 'grown-exit': S.grown = false; S.adultUntil = 0; go({ name: me() ? 'home' : 'who' }); break;
     case 'go-messages': go({ name: 'messages' }); break;
     case 'selfcheck': openTester(); break;
+    case 'tour': runTour(); break;
     case 'v-slow': case 'v-loop': {
       const vid = b.closest('.vwrap') && b.closest('.vwrap').querySelector('video'); if (!vid) break;
       const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on));
@@ -2255,23 +2255,39 @@ try {
   }
 } catch (e) { /* not available */ }
 
+/* Tour API. In the practice copy it uses the made-up students; in the real app it shows her own
+ * screens and only navigates: it never saves, changes or deletes anything. */
 const tourApi = {
+  demo: SANDBOX,
   async student(route, id) {
-    S.grown = false; S.adultUntil = 0;
-    if (S.profileId !== 'p_demo1') await activateProfile('p_demo1');
+    S.grown = false;
+    if (SANDBOX && S.profileId !== 'p_demo1') await activateProfile('p_demo1');
+    if (!me() && S.profiles.length) await activateProfile(S.profiles[0].id);
+    if (!me()) return go({ name: 'who' });
     S.dictMode = 'words'; S.focusOnly = false;
-    go(id ? { name: route, id } : { name: route });
+    if (route === 'word') {
+      const w = wordById(id) || S.words.find((x) => x.focus) || sortedWords()[0];
+      return go(w ? { name: 'word', id: w.id } : { name: 'dict' });
+    }
+    go({ name: route });
   },
   async grown(route) {
-    if (S.profileId !== 'p_demo1') await activateProfile('p_demo1');
-    S.grown = true; S.adultUntil = Date.now() + 3600e3;
+    if (SANDBOX && S.profileId !== 'p_demo1') await activateProfile('p_demo1');
+    if (!me() && S.profiles.length) await activateProfile(S.profiles[0].id);
+    if (SANDBOX) S.adultUntil = Date.now() + 3600e3;
+    if (!S.grown && !(await adult())) return; // PIN cancelled: the card still explains the change
+    S.grown = true;
     if (route === 'review') S.review = { attempts: await getAll('attempts') };
     go({ name: route });
   },
-  done() { S.grown = false; S.adultUntil = 0; go({ name: 'who' }); }
+  done() { S.grown = false; S.adultUntil = 0; go({ name: me() ? 'home' : 'who' }); }
 };
+function runTour() { if (!$('.tourcard')) startTour(tourApi); }
 (async () => {
   if (TOUR && SANDBOX) { try { await seedTour(); } catch (e) { /* the app still opens */ } }
   await load();
-  if (TOUR && SANDBOX) startTour(tourApi);
+  if (TOUR) {
+    try { history.replaceState(null, '', location.pathname + (SANDBOX ? '?sandbox=1' : '')); } catch (e) { /* ignore */ }
+    if (window.top === window.self && !S.dbError) runTour();
+  }
 })();
