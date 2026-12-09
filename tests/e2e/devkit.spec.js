@@ -32,8 +32,11 @@ test('Dev Kit: one feature runs on its own', async ({ page }) => {
 test('Dev Kit: Run all passes every feature and leaves real data alone', async ({ page, context, browserName }) => {
   test.setTimeout(180000);
   if (browserName === 'chromium') await context.grantPermissions(['camera', 'clipboard-read', 'clipboard-write']);
-  const posts = [];
-  await page.route('**/', (r) => { if (r.request().method() === 'POST') { posts.push(r.request().postData()); return r.fulfill({ status: 200, body: 'ok' }); } return r.fallback(); });
+  // stand in for Netlify: catch the report POST inside the page (page.route can't see it under WebKit's service worker)
+  await page.addInitScript(() => {
+    const real = window.fetch.bind(window); window.__posts = [];
+    window.fetch = (url, opts) => (opts && opts.method === 'POST' && url === '/') ? (window.__posts.push(String(opts.body)), Promise.resolve(new Response('ok', { status: 200 }))) : real(url, opts);
+  });
   const before = await openKit(page);
   await page.getByRole('button', { name: 'Run all' }).click();
   await expect(page.getByRole('button', { name: 'Run all' })).toBeEnabled({ timeout: 170000 });
@@ -48,6 +51,7 @@ test('Dev Kit: Run all passes every feature and leaves real data alone', async (
   }
   // the report sends itself to the site's Netlify form, with no student data
   await expect(page.locator('#dkSend')).toHaveText('Sent to Claude ✓');
+  const posts = await page.evaluate(() => window.__posts);
   expect(posts.length).toBe(1);
   const form = new URLSearchParams(posts[0]);
   expect(form.get('form-name')).toBe('devkit-report');
