@@ -79,7 +79,8 @@ export function openDevKit({ videoBps, pickMime, onClose }) {
     ctx.errors = [];
     await new Promise((res) => { frame.onload = res; frame.src = '/?sandbox=1&t=' + Date.now(); });
     const w = frame.contentWindow;
-    w.addEventListener('error', (e) => ctx.errors.push(String(e.message || e)));
+    // Safari reports a harmless 'ResizeObserver loop' notice when layout settles; it is not an app error
+    w.addEventListener('error', (e) => { const m = String(e.message || e); if (!/ResizeObserver loop/.test(m)) ctx.errors.push(m); });
     w.addEventListener('unhandledrejection', (e) => ctx.errors.push(String((e.reason && e.reason.message) || e.reason)));
     await d.waitFor(() => d.doc && d.doc.querySelector('#app h1'), 'the app to start', 15000);
   }
