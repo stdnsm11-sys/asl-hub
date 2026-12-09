@@ -13,6 +13,13 @@ function putRec(store, rec) {
     r.onsuccess = () => { const db = r.result; const t = db.transaction(store, 'readwrite'); t.objectStore(store).put(rec); t.oncomplete = () => { db.close(); res(); }; t.onerror = () => { db.close(); rej(t.error); }; };
   });
 }
+function delRec(store, id) {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(SANDBOX_DB);
+    r.onerror = () => rej(r.error);
+    r.onsuccess = () => { const db = r.result; const t = db.transaction(store, 'readwrite'); t.objectStore(store).delete(id); t.oncomplete = () => { db.close(); res(); }; t.onerror = () => { db.close(); rej(t.error); }; };
+  });
+}
 function readAll(store) {
   return new Promise((res, rej) => {
     const r = indexedDB.open(SANDBOX_DB);
@@ -351,6 +358,53 @@ export const SUITES = [
       await d.tap(d.$('[data-act="rv-msg-ok"]')); await d.text('Approved. Others can see it now.');
     });
     await t.step('Now Student B sees it', async () => { await d.tap(/^Back to/); await d.tap('Messages'); await d.text('hello friends'); });
+  } },
+
+  { id: 'backup', name: 'Backups: ZIP, restore, add from another iPad', run: async (t, d) => {
+    await pickA(d);
+    const hub = d.win.__hub;
+    const before = await snap();
+    let zip;
+    await t.step('Back up makes a .zip with the real video files', async () => {
+      const b = await hub.buildBackup(); zip = new d.win.File([b.blob], b.name, { type: 'application/zip' });
+      const head = new Uint8Array(await zip.slice(0, 2).arrayBuffer());
+      expect(head[0] === 0x50 && head[1] === 0x4B && /\.zip$/.test(b.name), 'Not a zip file');
+      const raw = Object.values(before.mediaBytes).reduce((a, n) => a + n, 0);
+      t.note(`${(zip.size / 1024).toFixed(0)} KB for ${(raw / 1024).toFixed(0)} KB of pictures and videos`);
+      expect(zip.size < raw * 1.02 + 64 * 1024, 'Backup is much bigger than the media (base64?)');
+      expect(b.counts.media === before.counts.media, `${b.counts.media} of ${before.counts.media} media files`);
+    });
+    await t.step('Restore brings back a deleted word and its pictures, byte for byte', async () => {
+      await delRec('words', 'w_apple'); await delRec('media', 'm_pho1');
+      expect(await hub.restoreBackup(zip, { yes: true, quiet: true }), 'Restore failed');
+      const s = await snap();
+      expect(JSON.stringify(s.counts) === JSON.stringify(before.counts), 'Counts ' + JSON.stringify(s.counts));
+      expect(JSON.stringify(s.mediaSums) === JSON.stringify(before.mediaSums), 'A media file changed');
+    });
+    await t.step('Add from another iPad keeps newer work here and makes no duplicates', async () => {
+      const words = await readAll('words'); const more = words.find((w) => w.id === 'w_more');
+      more.category = 'Edited here'; more.updatedAt = '2999-01-01T00:00:00.000Z'; await putRec('words', more);
+      await delRec('words', 'w_apple');
+      expect(await hub.restoreBackup(zip, { merge: true, yes: true, quiet: true }), 'Add failed');
+      const after = await readAll('words');
+      expect(after.find((w) => w.id === 'w_more').category === 'Edited here', 'Newer work here was replaced');
+      expect(!!after.find((w) => w.id === 'w_apple'), 'Missing word was not added');
+      const s = await snap(); expect(JSON.stringify(s.counts) === JSON.stringify(before.counts), 'Counts ' + JSON.stringify(s.counts));
+    });
+    await t.step('Old .json backups still restore with every video', async () => {
+      const tables = {}; for (const st of ['profiles', 'words', 'projects', 'slt', 'phrases', 'messages', 'attempts']) tables[st] = await readAll(st);
+      const b64 = (buf) => { const u = new Uint8Array(buf); let x = ''; for (let i = 0; i < u.length; i += 0x8000) x += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return d.win.btoa(x); };
+      const media = (await readAll('media')).map((m) => ({ id: m.id, type: m.type, createdAt: m.createdAt, b64: b64(m.data) }));
+      const json = new d.win.File([JSON.stringify(Object.assign({ app: 'sign-dictionary', version: 2, exportedAt: new Date().toISOString(), media }, tables))], 'old.json', { type: 'application/json' });
+      await delRec('words', 'w_apple'); await delRec('media', 'm_pho1');
+      expect(await hub.restoreBackup(json, { yes: true, quiet: true }), 'Restore failed');
+      const s = await snap(); expect(JSON.stringify(s.mediaSums) === JSON.stringify(before.mediaSums), 'A media file changed');
+    });
+    await t.step('Settings shows Back up, Restore and Add from another iPad', async () => {
+      await unlock(d); await d.tap(/^Settings/);
+      await d.text('Add from another iPad'); await d.text('Restore');
+      await d.tap(/^Back up$/); await d.text('Backup ready'); await d.tap('Cancel');
+    });
   } },
 
   { id: 'screens', name: 'Every screen opens without errors', run: async (t, d, ctx) => {

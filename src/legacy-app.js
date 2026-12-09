@@ -3,6 +3,7 @@ import { registerSW } from 'virtual:pwa-register';
 import { makePinRecord, checkPin } from './pin.js';
 import { SANDBOX } from './db.js';
 import { PICTURES, bestMatches, pictureBlob } from './pictures.js';
+import { makeZip, readZip } from './zip.js';
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -181,7 +182,7 @@ async function activateProfile(id) {
   const [w, p, l, ph, at] = await Promise.all([getAll('words'), getAll('projects'), getAll('slt'), getAll('phrases'), getAll('attempts')]);
   const mine = (r) => r.profileId === id;
   S.words = w.filter(mine); S.projects = p.filter(mine); S.slt = l.filter(mine); S.phrases = ph.filter(mine); S.attempts = at.filter(mine);
-  const g = { pinHash: S.settings.pinHash, adultName: S.settings.adultName, lastBackup: S.settings.lastBackup };
+  const g = { pinHash: S.settings.pinHash, adultName: S.settings.adultName, lastBackup: S.settings.lastBackup, lastBackupBytes: S.settings.lastBackupBytes };
   S.settings = Object.assign({}, DEFAULTS, g, pr.prefs || {}, { studentName: pr.name });
   S.route = { name: 'home' };
   applySettings();
@@ -211,7 +212,7 @@ async function load(keepId) {
 async function saveSettings() {
   applySettings();
   try {
-    await putOne('kv', { k: 'settings', v: { pinHash: S.settings.pinHash || null, adultName: S.settings.adultName, lastBackup: S.settings.lastBackup } });
+    await putOne('kv', { k: 'settings', v: { pinHash: S.settings.pinHash || null, adultName: S.settings.adultName, lastBackup: S.settings.lastBackup, lastBackupBytes: S.settings.lastBackupBytes || 0 } });
     const pr = me();
     if (pr) { pr.prefs = Object.assign({}, pr.prefs); PROFILE_KEYS.forEach((k) => { pr.prefs[k] = S.settings[k]; }); pr.name = String(S.settings.studentName || '').trim() || pr.name; await putOne('profiles', pr); }
   } catch (e) { toast('Could not save settings. ' + saveWhy(e)); }
@@ -293,7 +294,7 @@ function render() {
   let html;
   if (S.dbError) html = `<div class="panel"><h2>Saving is turned off</h2><p>This browser blocked storage (${esc(S.dbError)}). If this is a private window, open the app in a normal window.</p></div>`;
   else html = ({ who: viewWho, home: viewHome, dict: viewDict, word: viewWord, new: viewNew, phrases: viewPhrases, phrase: viewPhrase, practice: viewPractice, review: viewReview, manage: viewManage, messages: viewMessages, projects: viewProjects, project: viewProject, slt: viewSlt, sltNew: viewSltNew, sltQuick: viewSltQuick, settings: viewSettings }[r] || viewHome)();
-  $('#app').innerHTML = (SANDBOX ? '<div class="sandboxbar">Test copy · made-up students</div>' : '') + topbar() + `<main id="main">${html}</main>` + devkitButton();
+  $('#app').innerHTML = (SANDBOX ? '<div class="sandboxbar">Test copy · made-up students</div>' : '') + topbar() + `<main id="main">${S.grown ? backupBanner() : ''}${html}</main>` + devkitButton();
   hydrate($('#app'));
   if (r === 'settings') fillStorageInfo();
   if (r === 'messages') markRead();
@@ -329,9 +330,7 @@ function viewDict() {
   if (!nFocus) S.focusOnly = false;
   const cats = ['All', ...[...new Set(S.words.map((w) => w.category || 'Other'))].sort()];
   if (!cats.includes(S.cat)) S.cat = 'All';
-  const days = S.settings.lastBackup ? (Date.now() - new Date(S.settings.lastBackup)) / 864e5 : Infinity;
-  const backup = S.words.length >= 3 && days > 7
-    ? `<div class="banner">${icon('download')}<span><b>Back up the dictionary.</b> Everything lives on this device only. ${S.settings.lastBackup ? 'Last backup ' + fmtDate(S.settings.lastBackup) + '.' : 'No backup yet.'}</span><button class="btn" data-act="backup">Back up now</button></div>` : '';
+  const backup = '';
   return `<div class="row spread"><div><h1>My Dictionary</h1><div class="muted">${S.words.length} word${S.words.length === 1 ? '' : 's'} I made${S.words.length ? ' · press and hold a card for more' : ''}</div></div>
     <label class="search">${icon('search')}<span class="vh">Find a word</span><input id="q" type="search" placeholder="Find a word" value="${esc(S.q)}" autocomplete="off" autocapitalize="none"></label>
     ${dictToggleHTML()}
@@ -673,8 +672,12 @@ function viewSettings() {
         <div class="setrow"><span><b>Saved data</b><small id="schemaState">Checking…</small></span></div>
         <div class="setrow"><span><b>Space used</b><small id="storageUse">Checking…</small></span></div>
         <div class="setrow"><span><b>Protect from automatic clean-up</b><small id="persistState">Checking…</small></span><button class="btn" data-act="persist">Protect</button></div>
-        <div class="setrow"><span><b>Backup</b><small>${st.lastBackup ? 'Last backup ' + fmtDate(st.lastBackup) : 'No backup yet'}. A backup file moves the dictionary to another iPad or laptop.</small></span>
-          <span class="row"><button class="btn blue" data-act="backup">${icon('download')} Back up</button><label class="btn">${icon('upload')} Restore<input type="file" id="restoreFile" accept="application/json,.json" class="vh"></label></span></div>
+        <div class="setrow"><span><b>Backup</b><small>${backupAgo()}. One backup file holds every student, word and video on this iPad. Save it to Files or AirDrop it.</small></span>
+          <span class="row"><button class="btn blue" data-act="backup">${icon('download')} Back up</button></span></div>
+        <div class="setrow"><span><b>Restore</b><small>Bring back everything from a backup (.zip, or an older .json). Items with the same ID are replaced.</small></span>
+          <label class="btn">${icon('upload')} Restore<input type="file" id="restoreFile" accept=".zip,.json,application/zip,application/json" class="vh"></label></div>
+        <div class="setrow"><span><b>Add from another iPad</b><small>Adds students and work from another iPad's backup. Nothing here is removed, and newer work is kept.</small></span>
+          <label class="btn">${icon('upload')} Add<input type="file" id="mergeFile" accept=".zip,.json,application/zip,application/json" class="vh"></label></div>
         <details class="adult" style="margin-top:10px"><summary>Install so it opens without internet</summary>
           <div class="stack" style="margin-top:8px">
           <p style="margin:0"><b>Camera keeps asking on iPad?</b> Open the app's address once in Safari, tap the <b>aA</b> button, choose <b>Website Settings</b>, set <b>Camera</b> to <b>Allow</b>. Then open it from the Home Screen icon.</p>
@@ -1082,35 +1085,92 @@ async function saveFile(filename, blob) {
 function abToB64(buf) { const bytes = new Uint8Array(buf); let s = ''; const CH = 0x8000; for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH)); return btoa(s); }
 function b64ToAb(b64) { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
 const stamp = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const fmtMB = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+function backupDays() { return S.settings.lastBackup ? Math.floor((Date.now() - new Date(S.settings.lastBackup)) / 864e5) : Infinity; }
+function backupAgo() {
+  const d = backupDays(); if (d === Infinity) return 'No backup yet';
+  return `Last backup ${d === 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'}${S.settings.lastBackupBytes ? ' (' + fmtMB(S.settings.lastBackupBytes) + ')' : ''}`;
+}
+function backupBanner() {
+  if (!S.words.length || backupDays() <= 7) return '';
+  return `<div class="banner">${icon('download')}<span><b>Time for a backup.</b> ${backupAgo()}. Everything lives on this iPad only.</span><button class="btn" data-act="backup">Back up now</button></div>`;
+}
+/* Backup format 3: a store-mode .zip with manifest.json and the real video and picture files. */
+const BACKUP_STORES = ['profiles', 'words', 'projects', 'slt', 'phrases', 'messages', 'attempts'];
+async function buildBackup() {
+  const tables = {}; for (const st of BACKUP_STORES) tables[st] = await getAll(st);
+  const media = await getAll('media');
+  const files = []; const list = [];
+  for (const m of media) { const file = `media/${m.id}.${extOf(m.type)}`; list.push({ id: m.id, type: m.type, createdAt: m.createdAt, size: m.data.byteLength, file }); files.push({ name: file, data: m.data }); }
+  const manifest = Object.assign({ app: 'sign-dictionary', format: 3, version: 3, exportedAt: now(), media: list }, tables);
+  const blob = makeZip([{ name: 'manifest.json', data: JSON.stringify(manifest) }, ...files]);
+  return { blob, name: `asl-hub-backup-${stamp()}.zip`, counts: Object.fromEntries(BACKUP_STORES.map((k) => [k, tables[k].length]).concat([['media', media.length]])) };
+}
 async function exportBackup() {
   toast('Making the backup…');
-  const [media, profiles, words, projects, slt, phrases, messages, attempts] = await Promise.all(['media', 'profiles', 'words', 'projects', 'slt', 'phrases', 'messages', 'attempts'].map((x) => getAll(x)));
-  const out = { app: 'sign-dictionary', version: 2, exportedAt: now(), profiles, words, projects, slt, phrases, messages, attempts, media: media.map((m) => ({ id: m.id, type: m.type, createdAt: m.createdAt, b64: abToB64(m.data) })) };
-  const name = 'asl-hub-backup-' + stamp() + '.json';
-  const ok = await saveFile(name, new Blob([JSON.stringify(out)], { type: 'application/json' }));
-  if (ok) { S.settings.lastBackup = now(); await saveSettings(); render(); toast('Backup made.'); }
+  let b; try { b = await buildBackup(); } catch (e) { return toast('Could not make the backup. ' + saveWhy(e)); }
+  // a fresh tap is needed before the iPad Share sheet can open, so ask for one
+  const el = openLayer(`<div class="sheet"><h2>${icon('download', 26)} Backup ready</h2><p style="margin:0">${b.counts.profiles} student${b.counts.profiles === 1 ? '' : 's'}, ${b.counts.words} words, ${b.counts.media} pictures and videos · <b>${fmtMB(b.blob.size)}</b></p>
+    <p class="muted" style="margin:0">On iPad, choose <b>Save to Files</b> (or AirDrop it to another iPad). Keep it somewhere other than this iPad.</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-m="no">Cancel</button><button class="btn primary big" data-m="share">${icon('download')} Save or share</button></div></div>`);
+  el.addEventListener('click', async (e) => {
+    const x = e.target.closest('[data-m]'); if (!x) return;
+    if (x.dataset.m === 'no') return closeLayer(el);
+    const ok = await shareBlob(b.blob, b.name, 'ASL Hub backup');
+    closeLayer(el);
+    if (ok) { S.settings.lastBackup = now(); S.settings.lastBackupBytes = b.blob.size; await saveSettings(); render(); toast('Backup made.'); }
+  });
 }
-async function restoreBackup(file) {
-  try {
-    const data = JSON.parse(await file.text());
+async function readBackupFile(file) {
+  const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+  if (head[0] === 0x50 && head[1] === 0x4B) {
+    const z = await readZip(file);
+    const data = JSON.parse(await z.text('manifest.json'));
     if (data.app !== 'sign-dictionary') throw new Error('not a backup');
+    data.media = (data.media || []).map((m) => Object.assign({}, m, { load: () => z.get(m.file) }));
+    return data;
+  }
+  const data = JSON.parse(await file.text());
+  if (data.app !== 'sign-dictionary') throw new Error('not a backup');
+  data.media = (data.media || []).map((m) => Object.assign({}, m, { load: async () => new Uint8Array(b64ToAb(m.b64)) }));
+  return data;
+}
+const newerOrSame = (a, b) => String(a.updatedAt || a.createdAt || a.at || '') >= String(b.updatedAt || b.createdAt || b.at || '');
+async function restoreBackup(file, opts = {}) {
+  const merge = !!opts.merge;
+  try {
+    const data = await readBackupFile(file);
     const v2 = (data.version || 1) >= 2;
-    const ok = await confirmBox('Restore this backup?', `${(data.words || []).length} words, ${(data.phrases || []).length} phrases, ${(data.projects || []).length} projects and ${(data.slt || []).length} tracking entries will be added to this device${v2 ? '' : ' (into the student who is open now)'}. Items with the same ID are replaced.`, 'Restore');
-    if (!ok) return;
+    const nWords = (data.words || []).length, nStudents = (data.profiles || []).length;
+    const ok = opts.yes || await confirmBox(merge ? 'Add from this backup?' : 'Restore this backup?',
+      merge ? `${nStudents} student${nStudents === 1 ? '' : 's'} and ${nWords} words will be added. Nothing on this iPad is removed. When both have the same item, the newer one is kept.`
+        : `${nWords} words, ${(data.phrases || []).length} phrases, ${(data.projects || []).length} projects and ${(data.slt || []).length} tracking entries will be added to this device${v2 ? '' : ' (into the student who is open now)'}. Items with the same ID are replaced.`, merge ? 'Add' : 'Restore');
+    if (!ok) return false;
+    if (!opts.quiet) toast(merge ? 'Adding…' : 'Restoring…');
     const into = S.profileId || (S.profiles[0] && S.profiles[0].id);
     const tag = (r) => { if (!r.profileId) r.profileId = into; return r; };
-    for (const m of data.media || []) await putOne('media', { id: m.id, type: m.type, createdAt: m.createdAt, data: b64ToAb(m.b64) });
-    for (const p of data.profiles || []) await putOne('profiles', p);
-    for (const w of data.words || []) await putOne('words', tag(w));
-    for (const p of data.projects || []) await putOne('projects', tag(p));
-    for (const e of data.slt || []) await putOne('slt', tag(e));
-    for (const x of data.phrases || []) await putOne('phrases', tag(x));
-    for (const x of data.attempts || []) await putOne('attempts', tag(x));
-    for (const x of data.messages || []) await putOne('messages', x);
+    const put = async (store, rec) => {
+      if (merge) { const have = await getOne(store, rec.id); if (have && (store === 'profiles' || newerOrSame(have, rec))) return; }
+      await putOne(store, rec);
+    };
+    for (const m of data.media || []) {
+      if (merge && await getOne('media', m.id)) continue;
+      const bytes = await m.load();
+      await putOne('media', { id: m.id, type: m.type, createdAt: m.createdAt, data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+    }
+    for (const p of data.profiles || []) await put('profiles', p);
+    for (const w of data.words || []) await put('words', tag(w));
+    for (const p of data.projects || []) await put('projects', tag(p));
+    for (const e of data.slt || []) await put('slt', tag(e));
+    for (const x of data.phrases || []) await put('phrases', tag(x));
+    for (const x of data.attempts || []) await put('attempts', tag(x));
+    for (const x of data.messages || []) await put('messages', x);
     if (!v2 && data.settings) { PROFILE_KEYS.forEach((k) => { if (data.settings[k] !== undefined) S.settings[k] = data.settings[k]; }); await saveSettings(); }
-    await load(S.profileId); toast('Backup restored.');
-  } catch (e) { toast('That file could not be restored.'); }
+    await load(S.profileId); if (!opts.quiet) toast(merge ? 'Added from the other iPad.' : 'Backup restored.');
+    return true;
+  } catch (e) { if (isQuota(e)) storageFullAlert(); toast('That file could not be restored. ' + ((e && e.message) || '')); return false; }
 }
+if (SANDBOX) window.__hub = { buildBackup, restoreBackup }; // Dev Kit only (made-up students)
 function exportCSV() {
   const rows = [['student', 'date', 'time', 'word', 'in_dictionary', 'where', 'with', 'purpose', 'how', 'note', 'has_media', 'logged_by']];
   for (const e of S.slt.slice().sort((a, b) => a.at.localeCompare(b.at))) {
@@ -1246,9 +1306,9 @@ const extOf = (t) => ({ 'video/mp4': 'mp4', 'video/webm': 'webm', 'image/png': '
 async function shareBlob(blob, filename, text) {
   try {
     const file = new File([blob], filename, { type: blob.type });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text: text || '', title: filename }); return; }
-  } catch (e) { if (e && e.name === 'AbortError') return; }
-  await saveFile(filename, blob); toast('Saved to downloads.');
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text: text || '', title: filename }); return true; }
+  } catch (e) { if (e && e.name === 'AbortError') return false; }
+  const ok = await saveFile(filename, blob); if (ok !== false) toast('Saved to downloads.'); return ok !== false;
 }
 
 /* ----- who is signing ----- */
@@ -2133,6 +2193,7 @@ document.addEventListener('change', async (e) => {
   else if (t.id === 'pTitle') { const p = S.projects.find((x) => x.id === S.route.id); if (p) { p.title = t.value.trim() || p.title; await saveProject(p); } }
   else if (t.id === 'pText') { const p = S.projects.find((x) => x.id === S.route.id); if (p) { p.text = t.value; await saveProject(p); } }
   else if (t.id === 'restoreFile' && t.files && t.files[0]) { await restoreBackup(t.files[0]); t.value = ''; }
+  else if (t.id === 'mergeFile' && t.files && t.files[0]) { await restoreBackup(t.files[0], { merge: true }); t.value = ''; }
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
