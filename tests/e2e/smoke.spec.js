@@ -17,7 +17,7 @@ test('fresh device: draw a word, visit every student and grown-up screen with no
   await page.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('button', { name: /Save to my dictionary/ }).click();
   await page.getByRole('button', { name: 'Home' }).click();
-  for (const tile of ['My Dictionary', 'My phrases', 'Practice', 'My projects', 'Messages']) {
+  for (const tile of ['My Dictionary', 'Practice', 'My projects', 'Messages']) {
     await page.getByRole('button', { name: tile }).click();
     await expect(page.locator('h1').first()).toBeVisible();
     await page.getByRole('button', { name: 'Home' }).click();

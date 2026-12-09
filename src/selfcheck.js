@@ -3,7 +3,7 @@
  * The report holds no names or student data, so it is safe to paste back to Claude. */
 import { DB_VERSION, getMeta, openDB } from './db.js';
 
-export const APP_VERSION = '3.5.0 (phase 4: signed teacher feedback, This week practice, safe updates)';
+export const APP_VERSION = '3.6.0 (phase 4: feedback, This week practice, projects, message board)';
 const TEST_DB = 'asl-hub-selfcheck';
 
 const ok = (detail) => ({ status: 'pass', detail });

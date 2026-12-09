@@ -50,7 +50,7 @@ export const SUITES = [
   { id: 'student', name: 'Student mode is simple', run: async (t, d) => {
     await t.step('No "Add a student" for students', () => expect(!d.buttons(/Add a student/).length, 'Add a student is showing'));
     await pickA(d);
-    await t.step('Home has 3 to 5 big picture tiles', () => { const n = d.$$('.bigtile').length; expect(n >= 3 && n <= 5, `${n} tiles`); });
+    await t.step('Home has 2 to 4 big picture tiles', () => { const n = d.$$('.bigtile').length; expect(n >= 2 && n <= 4, `${n} tiles`); });
     await t.step('No grown-up buttons on the student screen', () => { const seen = GROWN_NAMES.filter((n) => d.buttons(n).length); expect(!seen.length, 'Showing: ' + seen.join(', ')); });
     await t.step('Home tiles are big enough to tap (64 px or more)', () => {
       const small = d.$$('.bigtile').filter((b) => { const r = b.getBoundingClientRect(); return r.width < 64 || r.height < 64; });
@@ -201,9 +201,9 @@ export const SUITES = [
     await t.step('Old settings for this student are kept (video length)', async () => { const s = await readAll('profiles'); expect(s.find((x) => x.id === 'p_demo1').prefs.videoLength === 3, 'Video length changed'); });
     await t.step('Student B is not changed', async () => { const s = await readAll('profiles'); expect(!s.find((x) => x.id === 'p_demo2').prefs.preset, 'Student B changed'); });
     await d.tap(/^Back to/);
-    await t.step('Student Home shows 3 tiles and no written words', async () => {
+    await t.step('Student Home shows 2 tiles and no written words', async () => {
       await d.el('h1.hi');
-      expect(d.$$('.bigtile').length === 3, `${d.$$('.bigtile').length} tiles`);
+      expect(d.$$('.bigtile').length === 2, `${d.$$('.bigtile').length} tiles`);
       expect(d.doc.body.classList.contains('np'), 'Written words still showing');
     });
     await t.step('Older student turns everything back on', async () => {
@@ -304,9 +304,58 @@ export const SUITES = [
     });
   } },
 
+  { id: 'projects', name: 'My projects: one-tap reorder and silent slideshow', run: async (t, d) => {
+    await pickA(d);
+    await d.tap('My projects');
+    await t.step('Start a sentence strip and add two words', async () => {
+      await d.tap(/^Sentence strip/);
+      await d.tap('Add more'); await d.tap('Add apple');
+      await d.waitFor(() => d.$$('.stage .pitem').length === 2, 'two words on the strip');
+    });
+    await t.step('Move buttons are big (44 px or more)', () => {
+      const small = d.$$('.pctl .iconbtn').filter((b) => { const r = b.getBoundingClientRect(); return r.width < 44 || r.height < 44; });
+      expect(!small.length, `${small.length} button(s) too small`);
+    });
+    await t.step('One tap moves a word, no dragging needed', async () => {
+      await d.tap('Move apple earlier');
+      const order = d.$$('.stage .pitem .cw').map((x) => x.textContent.trim());
+      expect(order.join(',') === 'apple,more', 'Order is ' + order.join(','));
+    });
+    await t.step('The new order is saved', async () => {
+      const p = (await readAll('projects')).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      expect(p.wordIds.join(',') === 'w_apple,w_more', p.wordIds.join(','));
+    });
+    await t.step('Play shows the words in order, with no sound', async () => {
+      await d.tap(/^Play$/);
+      await d.waitFor(() => d.$('#pcount') && d.$('#pcount').textContent === '1 of 2', 'the slideshow');
+      const loud = d.$$('.player video').filter((v) => !v.muted);
+      expect(!loud.length, 'A video plays with sound');
+      const first = d.$('.player .pcard .cw').textContent.trim(); expect(first === 'apple', 'First is ' + first);
+      await d.tap(/^Next/); await d.waitFor(() => d.$('#pcount').textContent === '2 of 2', 'the second word');
+      await d.tap('Close');
+    });
+  } },
+
+  { id: 'messages', name: 'Message board: a grown-up approves first', run: async (t, d) => {
+    await pickA(d);
+    await t.step('Student A sends a message', async () => {
+      await d.tap('Messages'); await d.tap(/New message/);
+      await d.fill('#mText', 'hello friends'); await d.tap(/^Send$/);
+      await d.text('A grown-up will check it.');
+    });
+    await t.step('It waits for a grown-up', async () => { const m = (await readAll('messages')).find((x) => x.text === 'hello friends'); expect(m && m.status === 'pending', JSON.stringify(m)); });
+    await d.tap('Home'); await d.tap('Switch student'); await d.tap('Demo Student B'); await d.el('h1.hi');
+    await t.step('Student B cannot see it yet', async () => { await d.tap('Messages'); await sleep(200); expect(!d.bodyText().includes('hello friends'), 'Shown before approval'); });
+    await t.step('A grown-up approves it in Review', async () => {
+      await unlock(d); await d.text('hello friends');
+      await d.tap(d.$('[data-act="rv-msg-ok"]')); await d.text('Approved. Others can see it now.');
+    });
+    await t.step('Now Student B sees it', async () => { await d.tap(/^Back to/); await d.tap('Messages'); await d.text('hello friends'); });
+  } },
+
   { id: 'screens', name: 'Every screen opens without errors', run: async (t, d, ctx) => {
     await pickA(d);
-    for (const tile of ['My Dictionary', 'My phrases', 'Practice', 'My projects', 'Messages']) {
+    for (const tile of ['My Dictionary', 'Practice', 'My projects', 'Messages']) {
       await t.step(`Student: ${tile}`, async () => { await d.tap(tile); await d.el('main h1'); await d.tap('Home'); });
     }
     await unlock(d);

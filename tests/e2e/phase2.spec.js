@@ -84,8 +84,8 @@ test.describe('BR-2 Student mode and Grown-up area', () => {
     await page.getByText('Demo Student A').click();
     const tiles = page.locator('.bigtile');
     await expect(tiles.first()).toBeVisible();
-    expect(await tiles.count()).toBeGreaterThanOrEqual(3);
-    expect(await tiles.count()).toBeLessThanOrEqual(5);
+    expect(await tiles.count()).toBeGreaterThanOrEqual(2);
+    expect(await tiles.count()).toBeLessThanOrEqual(4);
     for (const t of await tiles.all()) { const bb = await t.boundingBox(); expect(bb.width).toBeGreaterThanOrEqual(64); expect(bb.height).toBeGreaterThanOrEqual(64); }
     const lock = await page.getByRole('button', { name: 'Grown-ups' }).boundingBox();
     expect(lock.width).toBeGreaterThanOrEqual(44); expect(lock.height).toBeGreaterThanOrEqual(44);

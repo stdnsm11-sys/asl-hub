@@ -1357,7 +1357,6 @@ function viewHome() {
   const tile = (act, ic, title, extra = '') => `<button class="bigtile" data-act="${act}" aria-label="${title}"><span class="bigtile-ic">${icon(ic, 64)}</span><span class="bigtile-t">${title}</span>${extra}</button>`;
   const tiles = [
     tile('go-dict', 'book', 'My Dictionary'),
-    tile('go-phrases', 'video', 'My phrases'),
     tile('go-practice', 'star', 'Practice', unseenFeedback().filter((a) => a.feedbackMediaId).length ? `<span class="badge big" aria-label="Teacher feedback to watch">${icon('play', 22)}</span>` : ''),
     showsProjects(pr) ? tile('go-projects', 'folder', 'My projects') : '',
     showsMessages(pr) ? tile('go-messages', 'sentence', 'Messages', unread ? `<span class="badge big" aria-label="${unread} new">${unread}</span>` : '') : ''
@@ -1771,7 +1770,7 @@ document.addEventListener('click', async (e) => {
   const phr = () => S.phrases.find((x) => x.id === S.route.id);
   switch (a) {
     case 'go-home': go({ name: 'home' }); break;
-    case 'go-phrases': go({ name: 'phrases' }); break;
+    case 'go-phrases': S.dictMode = 'phrases'; go({ name: 'dict' }); break;
     case 'go-practice': go({ name: 'practice' }); break;
     case 'grown-enter':
     case 'go-review': if (await adult()) { S.grown = true; S.review = { attempts: await getAll('attempts') }; go({ name: 'review' }); } break;
