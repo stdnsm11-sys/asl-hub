@@ -41,15 +41,16 @@ test('2. migrated words, versions and settings show in the app', async ({ page }
   await run(page, seedV2);
   await page.goto('/');
   await page.getByText('Demo Student A').click();
-  await page.getByRole('button', { name: 'Dictionary' }).first().click();
+  await page.getByRole('button', { name: 'My Dictionary' }).click();
   await expect(page.getByRole('button', { name: 'apple' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'more' })).toBeVisible();
   // per-student prefs carried over: Demo Student A had text size "large"
   await expect(page.locator('html')).toHaveClass(/fs-large/);
   // Settings (PIN from the old app still works) shows what was moved
-  await page.getByRole('button', { name: /Settings/ }).click();
+  await page.getByRole('button', { name: 'Grown-ups' }).click();
   await page.locator('input.bigin').fill('1234');
   await page.locator('input.bigin').press('Enter');
+  await page.getByRole('button', { name: /^Settings/ }).click();
   await expect(page.locator('#schemaState')).toContainText('Moved from the old app');
   await expect(page.locator('#schemaState')).toContainText('2 students, 3 words, 1 phrase, 8 pictures and videos, 1 tracking entry');
 });
@@ -81,13 +82,13 @@ test('3. works offline after the first visit, with bundled fonts', async ({ page
   const w = watch(page);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Who is signing?' })).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
-  const fonts = await page.evaluate(() => [document.fonts.check('16px "Atkinson Hyperlegible"'), document.fonts.check('600 16px "Fredoka"')]);
+  // load both fonts from the offline cache (a face only loads once text uses it)
+  const fonts = await page.evaluate(async () => [(await document.fonts.load('16px "Atkinson Hyperlegible"')).length > 0, (await document.fonts.load('600 16px "Fredoka"')).length > 0]);
   expect(fonts).toEqual([true, true]);
   expect(w.failed).toEqual([]);
   expect(w.errors).toEqual([]);
   await page.getByText('Demo Student A').click();
-  await page.getByRole('button', { name: 'Dictionary' }).first().click();
+  await page.getByRole('button', { name: 'My Dictionary' }).click();
   await expect(page.getByRole('button', { name: 'apple' })).toBeVisible();
 });
 

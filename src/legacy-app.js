@@ -1,5 +1,6 @@
 import { openDB, getMeta, DB_VERSION } from './db.js';
 import { registerSW } from 'virtual:pwa-register';
+import { makePinRecord, checkPin } from './pin.js';
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -53,7 +54,7 @@ const PARTNERS = ['Teacher', 'Aide / para', 'Interpreter', 'Peer', 'Family', 'Th
 const PURPOSES = ['Request', 'Comment', 'Answer', 'Greeting', 'Protest / refuse', 'Question', 'Labeling'];
 const CUES = [
   { id: 'spont', label: 'Fully spontaneous' },
-  { id: 'env', label: 'Something he saw prompted it' },
+  { id: 'env', label: 'Something they saw prompted it' },
   { id: 'cue', label: 'After an adult cue' }
 ];
 const PTYPES = {
@@ -103,10 +104,17 @@ function saveWhy(e) {
   return `${why} [${n || 'Error'}${m ? ': ' + m.slice(0, 80) : ''}]`;
 }
 const urlCache = new Map();
+function isQuota(e) { const n = (e && e.name) || '', m = (e && e.message) || ''; return n === 'QuotaExceededError' || /quota|full/i.test(m); }
+function storageFullAlert() {
+  if ($('#fullAlert')) return;
+  const el = openLayer(`<div class="sheet" id="fullAlert" role="alertdialog" aria-labelledby="fullT"><div style="color:var(--orange);text-align:center">${icon('download', 64)}</div><h2 id="fullT" style="text-align:center">This iPad is full</h2><p style="text-align:center">Ask a grown-up to back up and make space. Nothing you already saved was lost.</p><div class="row" style="justify-content:center"><button class="btn primary big" data-m="ok">OK</button></div></div>`);
+  el.addEventListener('click', (ev) => { if (ev.target.closest('[data-m]')) closeLayer(el); });
+}
 async function putMedia(blob) {
   const id = uid();
   const data = await blob.arrayBuffer();
-  await putOne('media', { id, type: blob.type || 'application/octet-stream', data, createdAt: now() });
+  try { await putOne('media', { id, type: blob.type || 'application/octet-stream', data, createdAt: now() }); }
+  catch (e) { if (isQuota(e)) storageFullAlert(); throw e; }
   return id;
 }
 async function mediaURL(id) {
@@ -171,7 +179,7 @@ async function activateProfile(id) {
   const [w, p, l, ph, at] = await Promise.all([getAll('words'), getAll('projects'), getAll('slt'), getAll('phrases'), getAll('attempts')]);
   const mine = (r) => r.profileId === id;
   S.words = w.filter(mine); S.projects = p.filter(mine); S.slt = l.filter(mine); S.phrases = ph.filter(mine); S.attempts = at.filter(mine);
-  const g = { pin: S.settings.pin, adultName: S.settings.adultName, lastBackup: S.settings.lastBackup };
+  const g = { pinHash: S.settings.pinHash, adultName: S.settings.adultName, lastBackup: S.settings.lastBackup };
   S.settings = Object.assign({}, DEFAULTS, g, pr.prefs || {}, { studentName: pr.name });
   S.route = { name: 'home' };
   applySettings();
@@ -180,6 +188,13 @@ async function load(keepId) {
   try {
     const [kv, profiles] = await Promise.all([getOne('kv', 'settings'), getAll('profiles')]);
     if (kv && kv.v) Object.assign(S.settings, kv.v);
+    // Old app kept the PIN in plain text. Hash it once; the same PIN keeps working.
+    if (S.settings.pin && !S.settings.pinHash) {
+      S.settings.pinHash = await makePinRecord(S.settings.pin);
+      const v = Object.assign({}, kv.v, { pinHash: S.settings.pinHash }); delete v.pin;
+      await putOne('kv', { k: 'settings', v });
+    }
+    delete S.settings.pin;
     S.profiles = profiles || [];
     await migrateProfiles(kv);
     S.messages = await getAll('messages');
@@ -194,9 +209,9 @@ async function load(keepId) {
 async function saveSettings() {
   applySettings();
   try {
-    await putOne('kv', { k: 'settings', v: { pin: S.settings.pin, adultName: S.settings.adultName, lastBackup: S.settings.lastBackup } });
+    await putOne('kv', { k: 'settings', v: { pinHash: S.settings.pinHash || null, adultName: S.settings.adultName, lastBackup: S.settings.lastBackup } });
     const pr = me();
-    if (pr) { pr.prefs = {}; PROFILE_KEYS.forEach((k) => { pr.prefs[k] = S.settings[k]; }); pr.name = String(S.settings.studentName || '').trim() || pr.name; await putOne('profiles', pr); }
+    if (pr) { pr.prefs = Object.assign({}, pr.prefs); PROFILE_KEYS.forEach((k) => { pr.prefs[k] = S.settings[k]; }); pr.name = String(S.settings.studentName || '').trim() || pr.name; await putOne('profiles', pr); }
   } catch (e) { toast('Could not save settings. ' + saveWhy(e)); }
 }
 function applySettings() {
@@ -208,6 +223,9 @@ function applySettings() {
 }
 
 /* ---------- media rendering ---------- */
+function vctlHTML() {
+  return `<div class="vctl"><button class="btn" data-act="v-slow" aria-pressed="false">${icon('play', 20)} Slow</button><button class="btn" data-act="v-loop" aria-pressed="false">${icon('undo', 20)} Loop</button></div>`;
+}
 function mediaInner(v, big, word, raw) {
   if (!v) return '<div class="ph">No picture yet</div>';
   if (v.kind === 'video') {
@@ -234,30 +252,50 @@ function a2hsBanner() {
 }
 
 /* ---------- views ---------- */
+const GROWN_ROUTES = new Set(['review', 'slt', 'sltNew', 'settings', 'manage']);
+function reviewCount() {
+  const msgs = S.messages.filter((m) => m.status === 'pending').length;
+  const att = ((S.review && S.review.attempts) || []).filter((a) => a.toTeacher && a.status === 'new' && a.mediaId).length;
+  return msgs + att;
+}
 function topbar() {
   const r = S.route.name;
-  const sec = { home: 'home', dict: 'dict', word: 'dict', new: 'dict', phrases: 'phrases', phrase: 'phrases', projects: 'projects', project: 'projects', practice: 'practice', review: 'practice', slt: 'slt', sltNew: 'slt', settings: 'settings' }[r];
-  const lock = S.settings.pin ? icon('lock', 16) : '';
-  const tab = (id, label, ic, act, extra = '') => `<button class="tab ${sec === id ? 'on' : ''}" data-act="${act}" ${sec === id ? 'aria-current="page"' : ''}>${icon(ic, 20)}${label}${extra}</button>`;
-  const pr = me(); const showNav = r !== 'who' && !!pr;
+  const pr = me();
+  const net = `<div id="net" class="net ${navigator.onLine ? 'on' : 'off'}">${netLabel()}</div>`;
+  if (S.grown) {
+    const sec = { review: 'review', slt: 'slt', sltNew: 'slt', manage: 'manage', settings: 'settings' }[r];
+    const tab = (id, label, ic, act, extra = '') => `<button class="tab ${sec === id ? 'on' : ''}" data-act="${act}" ${sec === id ? 'aria-current="page"' : ''}>${icon(ic, 20)}${label}${extra}</button>`;
+    const n = reviewCount();
+    return `<header class="top grownbar">
+    <div class="brand"><span class="logo">${icon('lock', 24)}</span><div><div class="bt">Grown-up area</div>${pr ? `<div class="bs">Open: ${esc(pr.name)}</div>` : ''}</div></div>
+    <nav class="tabs" aria-label="Grown-up">${tab('review', 'Review', 'check', 'go-review', n ? ` <span class="badge" aria-label="${n} waiting">${n}</span>` : '')}${tab('slt', 'Tracking', 'chart', 'go-slt')}${tab('manage', 'Manage', 'hand', 'go-manage')}${tab('settings', 'Settings &amp; backups', 'gear', 'go-settings')}</nav>
+    <button class="btn primary" data-act="grown-exit">${icon('back', 20)} Back to ${pr ? esc(pr.name) : 'students'}</button>
+    ${net}
+  </header>`;
+  }
+  const showNav = r !== 'who' && !!pr;
   return `<header class="top">
-    <div class="brand"><span class="logo">${icon('hand', 26)}</span><div><div class="bt">My ASL Hub</div>${showNav ? `<div class="bs">${esc(pr.name)}</div>` : ''}</div></div>
-    ${showNav ? `<nav class="tabs" aria-label="Main">${tab('home', 'Home', 'hand', 'go-home')}${tab('dict', 'Dictionary', 'book', 'go-dict')}${tab('phrases', 'Phrases', 'video', 'go-phrases')}${tab('practice', 'Practice', 'star', 'go-practice')}${tab('projects', 'Projects', 'folder', 'go-projects')}${tab('slt', 'Tracking', 'chart', 'go-slt', lock)}${tab('settings', 'Settings', 'gear', 'go-settings', lock)}</nav>
-    ${S.profiles.length > 1 ? `<button class="tab" data-act="switch-student">${avatar(pr, 28)} Switch student</button>` : ''}` : ''}
-    <div id="net" class="net ${navigator.onLine ? 'on' : 'off'}">${netLabel()}</div>
+    <div class="brand"><span class="logo">${icon('hand', 26)}</span><div><div class="bt">My ASL Hub</div></div></div>
+    ${showNav ? `<div class="row studentnav">
+      ${r !== 'home' ? `<button class="navbig" data-act="go-home" aria-label="Home">${icon('hand', 30)}</button>` : ''}
+      <button class="navbig who" data-act="switch-student" aria-label="${S.profiles.length > 1 ? 'Switch student' : esc(pr.name)}" ${S.profiles.length > 1 ? '' : 'disabled'}>${avatar(pr, 40)}</button>
+    </div>` : ''}
+    <button class="lockbtn" data-act="grown-enter" aria-label="Grown-ups">${icon('lock', 20)}</button>
   </header>`;
 }
 function netLabel() { return navigator.onLine ? `${icon('wifi', 16)} Saved on this device` : `${icon('wifioff', 16)} Offline · still saving`; }
 
 function render() {
+  if (GROWN_ROUTES.has(S.route.name) && !S.grown) S.route = { name: me() ? 'home' : 'who' };
   const r = S.route.name;
   let html;
   if (S.dbError) html = `<div class="panel"><h2>Saving is turned off</h2><p>This browser blocked storage (${esc(S.dbError)}). If this is a private window, open the app in a normal window.</p></div>`;
-  else html = ({ who: viewWho, home: viewHome, dict: viewDict, word: viewWord, new: viewNew, phrases: viewPhrases, phrase: viewPhrase, practice: viewPractice, review: viewReview, projects: viewProjects, project: viewProject, slt: viewSlt, sltNew: viewSltNew, settings: viewSettings }[r] || viewHome)();
+  else html = ({ who: viewWho, home: viewHome, dict: viewDict, word: viewWord, new: viewNew, phrases: viewPhrases, phrase: viewPhrase, practice: viewPractice, review: viewReview, manage: viewManage, messages: viewMessages, projects: viewProjects, project: viewProject, slt: viewSlt, sltNew: viewSltNew, settings: viewSettings }[r] || viewHome)();
   $('#app').innerHTML = topbar() + `<main id="main">${html}</main>`;
   hydrate($('#app'));
   if (r === 'settings') fillStorageInfo();
-  if (r === 'home') markRead();
+  if (r === 'messages') markRead();
+  document.body.classList.toggle('grown', !!S.grown);
 }
 function go(route) { S.route = route; render(); window.scrollTo(0, 0); }
 
@@ -294,7 +332,7 @@ function viewWord() {
   const uses = S.slt.filter((e) => e.wordId === w.id).length;
   return `<div class="row"><button class="iconbtn" data-act="go-dict" aria-label="Back to my dictionary">${icon('back')}</button><span class="muted">${esc(w.category || 'Other')}</span></div>
   <div class="split">
-    <div class="bigcard"><div class="media k-${v ? v.kind : ''}">${mediaInner(v, true, w.word)}</div><div class="cw">${esc(fmtWord(w.word))}</div></div>
+    <div class="bigcard vwrap"><div class="media k-${v ? v.kind : ''}">${mediaInner(v, true, w.word)}</div>${v && v.kind === 'video' ? vctlHTML() : ''}<div class="cw">${esc(fmtWord(w.word))}</div></div>
     <div class="stack">
       ${refPanel(w)}
       <h2>Ways I showed it (${w.versions.length})</h2>
@@ -440,7 +478,7 @@ function viewSlt() {
       <div class="wk" role="img" aria-label="Weekly counts: ${weeks.map((w) => w.n).join(', ')}">${weeks.map((w) => `<div><span>${w.n}</span><i style="height:${(w.n / wmax) * 100}%"></i></div>`).join('')}</div>
       <div class="wkl">${weeks.map((w) => `<span>${w.s.getMonth() + 1}/${w.s.getDate()}</span>`).join('')}</div></div>
     <div class="panel"><h2 style="margin-bottom:10px">Where</h2>${barsHTML(byPlace, byPlace.length ? byPlace[0][1] : 1)}</div>
-    <div class="panel"><h2 style="margin-bottom:10px">Why he signed</h2>${barsHTML(byPurpose, byPurpose.length ? byPurpose[0][1] : 1)}</div>
+    <div class="panel"><h2 style="margin-bottom:10px">Why they signed</h2>${barsHTML(byPurpose, byPurpose.length ? byPurpose[0][1] : 1)}</div>
   </div>
   <div class="panel" style="margin-top:14px"><h2 style="margin-bottom:8px">Log</h2>
   ${list.length ? `<div class="scrollx"><table class="tbl"><thead><tr><th>When</th><th>Word</th><th>Where</th><th>With</th><th>Why</th><th>How</th><th>Note</th><th>Media</th><th><span class="vh">Delete</span></th></tr></thead><tbody>
@@ -495,7 +533,7 @@ function sel(key, title, desc, opts) { const id = 'set-' + key; return `<div cla
 function txtrow(key, title, desc) { const id = 'set-' + key; return `<div class="setrow"><span><label for="${id}"><b>${title}</b></label>${desc ? `<small>${desc}</small>` : ''}</span><input id="${id}" class="txt" style="max-width:240px" data-set="${key}" value="${esc(S.settings[key])}"></div>`; }
 function viewSettings() {
   const st = S.settings;
-  return `<h1>Settings${me() ? ' for ' + esc(me().name) : ''}</h1>${a2hsBanner()}
+  return `<h1>Settings &amp; backups</h1><p class="muted" style="margin:4px 0 0">The left side is for ${me() ? esc(me().name) : 'the open student'}. Switch students to change theirs.</p>${a2hsBanner()}
   <div class="setgrid">
     <section class="panel"><h2>Deaf &amp; Hard of Hearing</h2><p class="muted" style="margin:6px 0 4px">This app never uses sound for alerts, timers or rewards. Every cue is visual.</p>
       ${sel('countdown', 'Countdown before recording', 'Big numbers on screen before the camera starts.', [[0, 'None'], [3, '3 seconds'], [5, '5 seconds']])}
@@ -517,10 +555,10 @@ function viewSettings() {
       <div class="panel"><h2>Student &amp; staff</h2>
         ${txtrow('studentName', 'Student name', 'Shown at the top. Stays on this device.')}
         ${txtrow('adultName', 'Default “logged by” name', 'Used in Spontaneous Language Tracking.')}
-        <div class="setrow"><span><b>Grown-up PIN</b><small>Locks Settings, Spontaneous Language Tracking and deleting. ${st.pin ? 'A PIN is set.' : 'No PIN yet.'}</small></span>
-          <span class="row"><button class="btn" data-act="pin-set">${st.pin ? 'Change' : 'Set PIN'}</button>${st.pin ? '<button class="btn ghost" data-act="pin-clear">Remove</button>' : ''}</span></div>
+        <div class="setrow"><span><b>Grown-up PIN</b><small>Locks Settings, Spontaneous Language Tracking and deleting. ${st.pinHash ? 'A PIN is set.' : 'No PIN yet. Without one, students can open the grown-up area.'}</small></span>
+          <span class="row"><button class="btn" data-act="pin-set">${st.pinHash ? 'Change' : 'Set PIN'}</button>${st.pinHash ? '<button class="btn ghost" data-act="pin-clear">Remove</button>' : ''}</span></div>
       </div>
-      ${studentsPanelHTML()}${schoolYearPanelHTML()}
+      
       <div class="panel"><h2>Offline &amp; storage</h2>
         <p class="muted" style="margin:6px 0">Words, phrases, messages, drawings, photos, videos, projects and tracking logs are saved <b>on this device</b> as soon as they're made. No internet is needed to capture or save.</p>
         <div class="setrow"><span><b>Connection</b><small>${navigator.onLine ? 'Online now.' : 'Offline now. Everything still saves.'}</small></span><span class="net ${navigator.onLine ? 'on' : 'off'}">${navigator.onLine ? 'Online' : 'Offline'}</span></div>
@@ -532,9 +570,16 @@ function viewSettings() {
           <span class="row"><button class="btn blue" data-act="backup">${icon('download')} Back up</button><label class="btn">${icon('upload')} Restore<input type="file" id="restoreFile" accept="application/json,.json" class="vh"></label></span></div>
         <details class="adult" style="margin-top:10px"><summary>Install so it opens without internet</summary>
           <div class="stack" style="margin-top:8px">
+          <p style="margin:0"><b>Camera keeps asking on iPad?</b> Open the app's address once in Safari, tap the <b>aA</b> button, choose <b>Website Settings</b>, set <b>Camera</b> to <b>Allow</b>. Then open it from the Home Screen icon.</p>
           <p style="margin:0"><b>iPad:</b> open the app's web address in Safari, tap Share, then <b>Add to Home Screen</b>. Open it from the home-screen icon from then on. This also stops Safari from clearing the saved data.</p>
           <p style="margin:0"><b>Windows laptop:</b> open the app's web address in Edge or Chrome and choose <b>Install</b> in the address bar, or double-click the downloaded <b>index.html</b> file. Data saved from the file and from the web address are kept separately, so use one or move data with a backup.</p></div></details>
       </div>
+      <details class="panel adult"><summary><b>Lock the iPad to this app (Guided Access)</b></summary>
+        <ol class="steps">
+          <li>On the iPad: <b>Settings → Accessibility → Guided Access</b>, turn it on and set a passcode.</li>
+          <li>Open ASL Hub, then <b>triple-click</b> the top (or Home) button and tap <b>Start</b>.</li>
+          <li>To leave, triple-click again and enter the passcode.</li>
+        </ol></details>
       <div class="panel"><h2>Danger zone</h2><div class="setrow"><span><b>Erase everything on this device</b><small>Back up first. This cannot be undone.</small></span><button class="btn danger" data-act="wipe">${icon('trash')} Erase</button></div></div>
     </section>
   </div>`;
@@ -598,12 +643,12 @@ function pinPrompt(title = 'Grown-up PIN') {
   return new Promise((res) => {
     const el = openLayer(`<form class="sheet"><h2>${title}</h2><label class="stack"><span>Enter the PIN</span><input class="bigin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" autofocus></label><p class="muted" data-err hidden style="margin:0;color:var(--red)">That PIN doesn't match.</p><div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" data-m="no">Cancel</button><button class="btn blue">Unlock</button></div></form>`);
     const f = el.querySelector('form'); const inp = el.querySelector('input');
-    f.addEventListener('submit', (e) => { e.preventDefault(); if (inp.value === S.settings.pin) { closeLayer(el); res(true); } else { el.querySelector('[data-err]').hidden = false; inp.value = ''; inp.focus(); } });
+    f.addEventListener('submit', async (e) => { e.preventDefault(); if (await checkPin(inp.value, S.settings.pinHash)) { closeLayer(el); res(true); } else { el.querySelector('[data-err]').hidden = false; inp.value = ''; inp.focus(); } });
     el.querySelector('[data-m="no"]').addEventListener('click', () => { closeLayer(el); res(false); });
   });
 }
 async function adult() {
-  if (!S.settings.pin || Date.now() < S.adultUntil) return true;
+  if (!S.settings.pinHash || Date.now() < S.adultUntil) return true;
   const ok = await pinPrompt();
   if (ok) S.adultUntil = Date.now() + 10 * 60 * 1000;
   return ok;
@@ -620,6 +665,10 @@ function textPrompt(title, fields) {
 }
 
 /* ---------- capture: camera, file, drawing ---------- */
+/* Safari records at about 10 Mbps when no bitrate is given. 1.2 Mbps at 480p-540p, 30 fps
+   keeps handshapes clear at roughly 0.15 MB per second. */
+export const VIDEO_BPS = 1200000;
+export const AUDIO_BPS = 64000;
 function pickMime() {
   const c = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
   if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return '';
@@ -691,7 +740,7 @@ function openCamera(kind, opts = {}) {
       <div class="camtop"><h2>${isVideo ? 'Video of me signing' : 'Photo of me signing'}</h2><button class="btn" data-c="cancel">${icon('x')} Cancel</button></div>
       <div class="camstage" id="camStage">
         <video id="camV" playsinline muted autoplay></video>
-        <div class="guide" aria-hidden="true"></div>
+        ${isVideo ? `<div class="frameguide" id="frameGuide" aria-hidden="true"><svg viewBox="0 0 300 300" preserveAspectRatio="xMidYMax meet" fill="none" stroke="rgba(232,131,58,.95)" stroke-width="4" stroke-dasharray="12 9" stroke-linecap="round"><circle cx="150" cy="78" r="44"/><path d="M150 122v14M40 300c0-70 20-130 70-150 15-6 25-8 40-8s25 2 40 8c50 20 70 80 70 150"/></svg></div>` : '<div class="guide" aria-hidden="true"></div>'}
         <div class="cammsg" id="camMsg">Starting the camera…</div>
         <div class="count" id="camCount" hidden aria-live="assertive"></div>
         <div class="recpill" id="recPill" hidden>RECORDING</div>
@@ -721,7 +770,8 @@ function openCamera(kind, opts = {}) {
     async function start() {
       stopStream();
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return fallback('The live camera is not available here. Open the app in its own tab, or choose a file.');
-      const video = devIdx >= 0 && devices[devIdx] ? { deviceId: { exact: devices[devIdx].deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } : { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } };
+      const size = isVideo ? { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
+      const video = devIdx >= 0 && devices[devIdx] ? Object.assign({ deviceId: { exact: devices[devIdx].deviceId } }, size) : Object.assign({ facingMode: 'user' }, size);
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video, audio: isVideo && !!S.settings.recordSound });
       } catch (e) {
@@ -734,7 +784,7 @@ function openCamera(kind, opts = {}) {
       const tr = stream.getVideoTracks()[0];
       const facing = tr && tr.getSettings ? tr.getSettings().facingMode : '';
       v.classList.toggle('mirror', !!S.settings.mirrorPreview && facing !== 'environment');
-      msg.textContent = isVideo ? 'Face and hands in the box' : 'Face and hands in the box. Hold the sign still.';
+      msg.textContent = isVideo ? 'Head to waist in the outline' : 'Face and hands in the box. Hold the sign still.';
       shutter.disabled = false;
       if (!devices.length && navigator.mediaDevices.enumerateDevices) {
         try { devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch (e) { devices = []; }
@@ -757,7 +807,8 @@ function openCamera(kind, opts = {}) {
       await countdown();
       if (finished) return;
       const mime = pickMime();
-      try { rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+      const ro = { videoBitsPerSecond: VIDEO_BPS }; if (S.settings.recordSound) ro.audioBitsPerSecond = AUDIO_BPS; if (mime) ro.mimeType = mime;
+      try { rec = new MediaRecorder(stream, ro); }
       catch (e) { try { rec = new MediaRecorder(stream); } catch (e2) { return fallback('This browser cannot record video here. Use the device camera instead:'); } }
       chunks = [];
       rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
@@ -769,6 +820,7 @@ function openCamera(kind, opts = {}) {
         finish({ kind: 'video', blob, poster });
       };
       rec.start(250); recording = true;
+      const fg = $('#frameGuide', el); if (fg) fg.hidden = true;
       if (S.settings.flashCue) stage.classList.add('rec');
       $('#recPill', el).hidden = false; $('#recBar', el).hidden = false;
       msg.hidden = true;
@@ -1087,9 +1139,9 @@ async function shareBlob(blob, filename, text) {
 
 /* ----- who is signing ----- */
 function viewWho() {
-  return `<div class="stack" style="align-items:center;margin-top:24px;text-align:center"><h1>Who is signing?</h1><p class="muted" style="margin:0">Tap your name.</p>
+  return `<div class="stack" style="align-items:center;margin-top:24px;text-align:center"><h1>Who is signing?</h1>
     <div class="whogrid">${S.profiles.map((p) => `<button class="whobtn" data-act="pick-student" data-id="${p.id}">${avatar(p, 96)}<span>${esc(p.name)}</span></button>`).join('')}
-    <button class="whobtn" data-act="add-student"><span class="avatar" style="width:96px;height:96px;background:var(--line2);color:var(--ink);font-size:48px">+</span><span>Add a student</span></button></div></div>`;
+</div></div>`;
 }
 async function addStudent() {
   if (!(await adult())) return;
@@ -1123,7 +1175,7 @@ async function deleteStudent(id) {
 function studentsPanelHTML() {
   return `<div class="panel"><h2>Students on this device</h2><p class="muted" style="margin:6px 0">Each student has their own words, phrases, practice and settings. A grown-up checks messages before other students see them.</p>
     ${S.profiles.map((p) => `<div class="setrow"><span class="row">${avatar(p, 36)}<b>${esc(p.name)}</b>${p.id === S.profileId ? ' <small>(open now)</small>' : ''}</span><span class="row"><button class="btn ghost" data-act="rename-student" data-id="${p.id}">Rename</button>${S.profiles.length > 1 ? `<button class="btn danger" data-act="del-student" data-id="${p.id}">Delete</button>` : ''}</span></div>`).join('')}
-    <div class="row" style="margin-top:10px"><button class="btn" data-act="add-student">${icon('plus')} Add a student</button><button class="btn" data-act="go-review">${icon('lock', 18)} Grown-up review</button></div></div>`;
+    <div class="row" style="margin-top:10px"><button class="btn" data-act="add-student">${icon('plus')} Add a student</button></div></div>`;
 }
 function schoolYearPanelHTML() {
   return `<div class="panel"><h2>School year</h2><p class="muted" style="margin:6px 0">Videos stay on this device for the current school year only. At year end, back up anything to keep, then clear.</p><button class="btn" data-act="year-reset">${icon('trash')} Start a new school year…</button></div>`;
@@ -1183,15 +1235,42 @@ function msgHTML(m) {
     ${m.text ? `<p class="msgtext">${esc(m.text)}</p>` : ''}${msgMediaHTML(m)}
     <div class="row"><button class="btn ghost" data-act="msg-del" data-id="${m.id}">${icon('trash', 18)} Delete</button></div></article>`;
 }
+const showsProjects = (pr) => !pr || !pr.prefs || pr.prefs.showProjects !== false;
+const showsMessages = (pr) => !pr || !pr.prefs || pr.prefs.showMessages !== false;
 function viewHome() {
-  const pr = me(); const msgs = visibleMessages().slice(0, 30);
-  const wk = rangeStart('week'); const practiced = S.attempts.filter((a) => new Date(a.at) >= wk).length;
-  const tile = (act, ic, title, sub) => `<button class="ptile" data-act="${act}"><span style="color:var(--blue)">${icon(ic, 34)}</span><h3>${title}</h3><span class="muted">${sub}</span></button>`;
-  return `<h1>Hi, ${esc(pr ? pr.name : '')}!</h1>${a2hsBanner()}
-  <div class="ptiles">${tile('go-dict', 'book', 'Dictionary', `${S.words.length} word${S.words.length === 1 ? '' : 's'}`)}${tile('go-phrases', 'video', 'Phrases', `${S.phrases.length} phrase${S.phrases.length === 1 ? '' : 's'}`)}${tile('go-practice', 'star', 'Practice', `${practiced} this week`)}${tile('go-projects', 'folder', 'Projects', `${S.projects.length} project${S.projects.length === 1 ? '' : 's'}`)}</div>
-  <div class="row spread" style="margin-top:26px"><h2>Message board</h2><div class="row"><button class="btn primary" data-act="msg-new">${icon('plus')} New message</button><button class="btn ghost" data-act="msg-adult">${icon('lock', 18)} Message as grown-up</button><button class="btn ghost" data-act="go-review">${icon('lock', 18)} Grown-up review</button></div></div>
+  const pr = me();
+  const unread = visibleMessages().filter((m) => m.fromId !== S.profileId && !(m.readBy && m.readBy[S.profileId])).length;
+  const tile = (act, ic, title, extra = '') => `<button class="bigtile" data-act="${act}" aria-label="${title}"><span class="bigtile-ic">${icon(ic, 64)}</span><span class="bigtile-t">${title}</span>${extra}</button>`;
+  const tiles = [
+    tile('go-dict', 'book', 'My Dictionary'),
+    tile('go-phrases', 'video', 'My phrases'),
+    tile('go-practice', 'star', 'Practice'),
+    showsProjects(pr) ? tile('go-projects', 'folder', 'My projects') : '',
+    showsMessages(pr) ? tile('go-messages', 'sentence', 'Messages', unread ? `<span class="badge big" aria-label="${unread} new">${unread}</span>` : '') : ''
+  ].join('');
+  return `<h1 class="hi">Hi, ${esc(pr ? pr.name : '')}!</h1>${a2hsBanner()}<div class="bigtiles">${tiles}</div>`;
+}
+function viewMessages() {
+  const msgs = visibleMessages().slice(0, 30);
+  return `<h1>Messages</h1>
+  <div class="row" style="margin:10px 0 4px"><button class="btn primary big" data-act="msg-new">${icon('plus')} New message</button></div>
   <p class="muted" style="margin:4px 0 0">A grown-up checks every message before other students see it.</p>
-  <div class="msgs">${msgs.length ? msgs.map(msgHTML).join('') : '<p class="muted">No messages yet. Send one to a friend or to everyone.</p>'}</div>`;
+  <div class="msgs">${msgs.length ? msgs.map(msgHTML).join('') : '<p class="muted">No messages yet.</p>'}</div>`;
+}
+function viewManage() {
+  const row = (p, key, label) => `<label class="setrow"><span><b>${label}</b></span><input type="checkbox" class="sw" data-act="prof-toggle" data-id="${p.id}" data-key="${key}" ${p.prefs && p.prefs[key] === false ? '' : 'checked'}></label>`;
+  return `<h1>Manage</h1>
+  <div class="setgrid">
+    <section class="stack">${studentsPanelHTML()}
+      <div class="panel"><h2>Message board</h2><p class="muted" style="margin:6px 0">Post a message that every student sees right away.</p><button class="btn" data-act="msg-adult">${icon('plus')} Message as grown-up</button></div>
+    </section>
+    <section class="stack">
+      <div class="panel"><h2>What each student sees on Home</h2><p class="muted" style="margin:6px 0">My Dictionary, My phrases and Practice are always there. Turn the others off for students who are not ready. Nothing is deleted.</p>
+        ${S.profiles.map((p) => `<h3 class="row" style="margin:14px 0 4px">${avatar(p, 32)} ${esc(p.name)}</h3>${row(p, 'showProjects', 'My projects')}${row(p, 'showMessages', 'Messages')}`).join('')}
+      </div>
+      ${schoolYearPanelHTML()}
+    </section>
+  </div>`;
 }
 function markRead() {
   const id = S.profileId;
@@ -1284,7 +1363,7 @@ function viewPhrase() {
   if (!ph) { S.route = { name: 'phrases' }; return viewPhrases(); }
   const known = [...new Set(ph.text.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean))].map((t) => S.words.find((w) => w.word.trim().toLowerCase() === t)).filter(Boolean);
   return `<div class="row"><button class="iconbtn" data-act="go-phrases" aria-label="Back to my phrases">${icon('back')}</button><span class="muted">${fmtDate(ph.createdAt)}</span></div>
-  <div class="split"><div class="bigcard"><div class="media k-${ph.kind}">${mediaInner(phraseMedia(ph), true, ph.text, true)}</div><div class="cw" style="font-size:2rem">${esc(ph.text)}</div></div>
+  <div class="split"><div class="bigcard vwrap"><div class="media k-${ph.kind}">${mediaInner(phraseMedia(ph), true, ph.text, true)}</div>${ph.kind === 'video' ? vctlHTML() : ''}<div class="cw" style="font-size:2rem">${esc(ph.text)}</div></div>
   <div class="stack">
     ${ph.refId ? `<div class="refimg"><img alt="Picture for this phrase" data-media="${ph.refId}"></div>` : ''}
     <button class="btn" data-act="ph-pic">${icon('camera')} ${ph.refId ? 'Change picture' : 'Add a picture'}</button>
@@ -1317,7 +1396,7 @@ function viewPractice() {
   <div class="ptiles">${tile('game-sign', 'video', 'Sign it back', n ? 'See the word, sign it, and compare with my sign.' : 'Make a word with a sign first.', n > 0)}${tile('game-which', 'search', 'Which word?', n >= 2 ? 'Watch a sign and pick the word.' : 'Needs 2 words with signs.', n >= 2)}${tile('game-phrase', 'play', 'My phrases', S.phrases.length ? 'Sign my phrases back.' : 'Make a phrase first.', S.phrases.length > 0)}</div>
   <div class="cols2" style="margin-top:18px"><div class="panel"><h2>This week</h2><div class="stats"><div class="stat"><span>Tries</span><b>${wkA.length}</b></div><div class="stat"><span>Got it</span><b>${gotN}</b></div></div></div>
   <div class="panel"><h2>From my teacher</h2>${fb.length ? fb.map((a) => `<div class="setrow"><span><b>${esc(a.label || 'Practice')}</b><small>${a.status === 'checked' ? 'Checked. Nice work!' : 'Keep practicing.'}${a.note ? ' ' + esc(a.note) : ''}</small></span><span class="${a.status === 'checked' ? 'ok' : 'muted'}">${a.status === 'checked' ? icon('check', 20) : ''}</span></div>`).join('') : '<p class="muted" style="margin:6px 0">Send a practice recording to your teacher to get feedback.</p>'}</div></div>
-  <div class="row" style="margin-top:16px"><button class="btn ghost" data-act="go-review">${icon('lock', 18)} Grown-up review</button></div>`;
+`;
 }
 /* ----- pictures (flash cards): pick, paste, photo or upload on the fly ----- */
 function pickPicture(label) {
@@ -1503,7 +1582,7 @@ function viewReview() {
     <div class="media k-video rvmedia"><video controls playsinline data-media="${a.mediaId}" ${a.posterId ? `data-poster="${a.posterId}"` : ''}></video></div>
     <label class="stack"><span class="lbl">Note for the student (optional)</span><input class="txt" id="note-${a.id}" maxlength="140" autocomplete="off"></label>
     <div class="row"><button class="btn blue" data-act="rv-ok" data-id="${a.id}">${icon('check')} Checked</button><button class="btn" data-act="rv-again" data-id="${a.id}">Keep practicing</button><button class="btn danger" data-act="rv-del" data-id="${a.id}">${icon('trash')} Delete</button></div></article>`; };
-  return `<div class="row"><button class="iconbtn" data-act="go-home" aria-label="Back to home">${icon('back')}</button><h1>Grown-up review</h1></div>
+  return `<h1>Review</h1>
   <h2 style="margin-top:14px">Messages waiting (${pendMsgs.length})</h2><div class="msgs">${pendMsgs.length ? pendMsgs.map(msgItem).join('') : '<p class="muted">Nothing waiting.</p>'}</div>
   <h2 style="margin-top:22px">Practice recordings to check (${pendAtt.length})</h2><div class="msgs">${pendAtt.length ? pendAtt.map(attItem).join('') : '<p class="muted">Nothing waiting.</p>'}</div>`;
 }
@@ -1517,9 +1596,27 @@ document.addEventListener('click', async (e) => {
     case 'go-home': go({ name: 'home' }); break;
     case 'go-phrases': go({ name: 'phrases' }); break;
     case 'go-practice': go({ name: 'practice' }); break;
-    case 'go-review': if (await adult()) { S.review = { attempts: await getAll('attempts') }; go({ name: 'review' }); } break;
-    case 'switch-student': S.adultUntil = 0; S.route = { name: 'who' }; render(); break;
-    case 'pick-student': await activateProfile(b.dataset.id); render(); window.scrollTo(0, 0); break;
+    case 'grown-enter':
+    case 'go-review': if (await adult()) { S.grown = true; S.review = { attempts: await getAll('attempts') }; go({ name: 'review' }); } break;
+    case 'go-manage': if (await adult()) { S.grown = true; go({ name: 'manage' }); } break;
+    case 'grown-exit': S.grown = false; S.adultUntil = 0; go({ name: me() ? 'home' : 'who' }); break;
+    case 'go-messages': go({ name: 'messages' }); break;
+    case 'v-slow': case 'v-loop': {
+      const vid = b.closest('.vwrap') && b.closest('.vwrap').querySelector('video'); if (!vid) break;
+      const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on));
+      if (a === 'v-slow') { vid.playbackRate = on ? 0.5 : 1; vid.defaultPlaybackRate = vid.playbackRate; }
+      else vid.loop = on;
+      if (on) vid.play().catch(() => {});
+      break;
+    }
+    case 'prof-toggle': {
+      const pr = profileById(b.dataset.id); if (!pr) break;
+      pr.prefs = Object.assign({}, pr.prefs, { [b.dataset.key]: !!b.checked });
+      try { await putOne('profiles', pr); } catch (err) { toast('Could not save. ' + saveWhy(err)); }
+      break;
+    }
+    case 'switch-student': if (S.profiles.length < 2) break; S.adultUntil = 0; S.grown = false; S.route = { name: 'who' }; render(); break;
+    case 'pick-student': S.adultUntil = 0; S.grown = false; await activateProfile(b.dataset.id); render(); window.scrollTo(0, 0); break;
     case 'add-student': await addStudent(); break;
     case 'rename-student': {
       if (!(await adult())) return; const pr = profileById(b.dataset.id); if (!pr) return;
@@ -1615,7 +1712,7 @@ function wordMenu(id) {
     const m = x.dataset.m;
     if (m === 'open') go({ name: 'word', id });
     else if (m === 'project') projectPicker(w);
-    else if (m === 'log') { if (await adult()) { newSltDraft({ wordId: id }); go({ name: 'sltNew' }); } }
+    else if (m === 'log') { if (await adult()) { S.grown = true; newSltDraft({ wordId: id }); go({ name: 'sltNew' }); } }
     else if (m === 'edit') { await editWordFlow(w); }
     else if (m === 'del') { await deleteWordFlow(w); }
   });
@@ -1645,8 +1742,8 @@ document.addEventListener('click', async (e) => {
   switch (a) {
     case 'go-dict': go({ name: 'dict' }); break;
     case 'go-projects': go({ name: 'projects' }); break;
-    case 'go-slt': if (await adult()) go({ name: 'slt' }); break;
-    case 'go-settings': if (await adult()) go({ name: 'settings' }); break;
+    case 'go-slt': if (await adult()) { S.grown = true; go({ name: 'slt' }); } break;
+    case 'go-settings': if (await adult()) { S.grown = true; go({ name: 'settings' }); } break;
     case 'cat': S.cat = b.dataset.cat; render(); break;
     case 'open': go({ name: 'word', id: b.dataset.id }); break;
     case 'new-word': S.draft = { word: S.route.name === 'dict' ? S.q.trim() : '', category: S.cat !== 'All' ? S.cat : 'Other', pending: null }; go({ name: 'new' }); break;
@@ -1696,7 +1793,7 @@ document.addEventListener('click', async (e) => {
     }
     case 'del-word': await deleteWordFlow(curWord()); break;
     case 'to-project': projectPicker(curWord()); break;
-    case 'log-word': if (await adult()) { newSltDraft({ wordId: S.route.id }); go({ name: 'sltNew' }); } break;
+    case 'log-word': if (await adult()) { S.grown = true; newSltDraft({ wordId: S.route.id }); go({ name: 'sltNew' }); } break;
     case 'new-project': { const p = await newProject(b.dataset.type); go({ name: 'project', id: p.id }); break; }
     case 'open-project': go({ name: 'project', id: b.dataset.id }); break;
     case 'p-add': { const p = curProj(); p.wordIds.push(b.dataset.w); await saveProject(p); render(); const st = $('.stage'); if (st && p.type !== 'poster') st.scrollLeft = st.scrollWidth; break; }
@@ -1759,9 +1856,9 @@ document.addEventListener('click', async (e) => {
       if (!vals) return;
       if (!/^\d{4,8}$/.test(vals[0])) return toast('Use 4 to 8 numbers.');
       if (vals[0] !== vals[1]) return toast('The two PINs did not match.');
-      S.settings.pin = vals[0]; S.adultUntil = Date.now() + 10 * 60 * 1000; await saveSettings(); toast('PIN saved.'); render(); break;
+      S.settings.pinHash = await makePinRecord(vals[0]); S.adultUntil = Date.now() + 10 * 60 * 1000; await saveSettings(); toast('PIN saved.'); render(); break;
     }
-    case 'pin-clear': if (await confirmBox('Remove the PIN?', 'Settings and tracking will open without a PIN.', 'Remove')) { S.settings.pin = ''; await saveSettings(); render(); } break;
+    case 'pin-clear': if (await confirmBox('Remove the PIN?', 'Settings and tracking will open without a PIN.', 'Remove')) { S.settings.pinHash = null; await saveSettings(); render(); } break;
     case 'backup': exportBackup(); break;
     case 'a2hs-dismiss': try { localStorage.setItem('hub-a2hs-hide', '1'); } catch (err) { /* ignore */ } render(); break;
     case 'persist': {

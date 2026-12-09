@@ -8,7 +8,7 @@ export async function seedV2(idb) {
   const data = {
     kv: [{ k: 'settings', v: { pin: '1234', adultName: 'Ms. Example', lastBackup: null } }],
     profiles: [
-      { id: 'p_demo1', name: 'Demo Student A', color: '#B85C14', prefs: { hidePrint: true, textSize: 'large' }, createdAt: t0 },
+      { id: 'p_demo1', name: 'Demo Student A', color: '#B85C14', prefs: { textSize: 'large', countdown: 0, videoLength: 3 }, createdAt: t0 },
       { id: 'p_demo2', name: 'Demo Student B', color: '#2F5BD3', prefs: {}, createdAt: t0 }
     ],
     media: [

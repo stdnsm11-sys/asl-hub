@@ -251,3 +251,31 @@ body.np .card .cw,body.np .tw .cw,body.np .pick .cw,body.np .pitem .cw,body.np .
   #print .pcardp div{font-family:var(--display);font-size:22pt;text-align:center;border-top:2pt solid #000;padding:6pt}
   #print p{font-size:16pt}
 }
+/* ---------- Phase 2: Student mode and Grown-up area ---------- */
+.studentnav{gap:10px}
+.navbig{min-width:64px;min-height:64px;border-radius:18px;border:2px solid var(--line);background:var(--card);display:inline-grid;place-items:center;color:var(--blue);padding:4px}
+.navbig:disabled{opacity:1;cursor:default}
+.navbig.who .avatar{pointer-events:none}
+/* small and quiet so children ignore it, easy for an adult to find in the corner */
+.lockbtn{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--muted);display:inline-grid;place-items:center;opacity:.7;margin-left:4px}
+.lockbtn:hover,.lockbtn:focus-visible{opacity:1}
+h1.hi{font-size:2rem;margin:18px 0 6px}
+.bigtiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:18px;margin-top:18px}
+.bigtile{position:relative;min-height:200px;border-radius:24px;border:3px solid var(--line);background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:18px;color:var(--ink)}
+.bigtile:hover,.bigtile:focus-visible{border-color:var(--blue)}
+.bigtile-ic{color:var(--blue)}
+.bigtile-t{font-family:var(--display);font-weight:600;font-size:1.5rem}
+body.np .bigtile-t{display:none}
+.badge{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:12px;background:var(--orange);color:#fff;font-weight:700;font-size:.85rem}
+.badge.big{position:absolute;top:12px;right:12px;min-width:36px;height:36px;border-radius:18px;font-size:1.1rem}
+body.grown{background:#EEF0F4}
+.top.grownbar{background:#E3E7EF}
+.steps{margin:10px 0 0;padding-left:22px;display:grid;gap:8px}
+/* video player controls under a big sign video */
+.vctl{display:flex;gap:10px;justify-content:center;margin-top:10px}
+.vctl .btn{min-height:48px}
+.vctl .btn[aria-pressed="true"]{background:var(--blue);color:#fff;border-color:var(--blue)}
+/* head-to-waist framing outline before recording */
+.frameguide{position:absolute;inset:4% 10% 0;pointer-events:none;transition:opacity .3s}
+.frameguide svg{width:100%;height:100%}
+.camstage.rec .frameguide{opacity:0}

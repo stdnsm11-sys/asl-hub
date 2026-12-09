@@ -12,7 +12,7 @@ export default defineConfig({
   use: { baseURL: 'http://localhost:4173', serviceWorkers: 'allow' },
   webServer: { command: 'npm run build && npm run preview', url: 'http://localhost:4173', reuseExistingServer: !process.env.CI, timeout: 120000 },
   projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'], permissions: ['camera'], launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } } },
     ...(hasWebKit ? [{ name: 'webkit-ipad', use: { ...devices['iPad (gen 7) landscape'] } }] : [])
   ]
 });
