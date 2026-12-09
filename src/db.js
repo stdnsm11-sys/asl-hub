@@ -6,7 +6,11 @@
  * counts that were found, so a grown-up can see that everything carried over.
  * Running it again does nothing (idempotent).
  */
-export const DB_NAME = 'sign-dictionary';
+// The Dev Kit tester runs the app with ?sandbox=1 against its own made-up database,
+// so on-device tests never touch real student work.
+export const SANDBOX = typeof location !== 'undefined' && new URLSearchParams(location.search).has('sandbox');
+export const SANDBOX_DB = 'asl-hub-sandbox';
+export const DB_NAME = SANDBOX ? SANDBOX_DB : 'sign-dictionary';
 export const DB_VERSION = 3;
 export const STORES = ['words', 'media', 'projects', 'slt', 'kv', 'profiles', 'phrases', 'messages', 'attempts'];
 export const META_KEY = 'schemaMeta';
