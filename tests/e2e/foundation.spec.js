@@ -61,9 +61,10 @@ test('3. works offline after the first visit, with bundled fonts', async ({ page
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload(); // now controlled by the service worker
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   await context.setOffline(true);
   const w = watch(page);
-  await page.reload();
+  await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Who is signing?' })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   const fonts = await page.evaluate(() => [document.fonts.check('16px "Atkinson Hyperlegible"'), document.fonts.check('600 16px "Fredoka"')]);
