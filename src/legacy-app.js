@@ -640,7 +640,6 @@ function txtrow(key, title, desc) { const id = 'set-' + key; return `<div class=
 function viewSettings() {
   const st = S.settings;
   return `<h1>Settings &amp; backups</h1><p class="muted" style="margin:4px 0 0">The left side is for ${me() ? esc(me().name) : 'the open student'}. Switch students to change theirs.</p>${a2hsBanner()}
-  ${SANDBOX ? '' : `<div class="panel row spread" style="margin-top:14px"><span><b><span aria-hidden="true">🩺</span> Dev Kit tester</b><br><small class="muted">Tests every feature, or one at a time, on made-up students. Real student work is never touched. The report sends itself when it's done.</small></span><button class="btn primary big" data-act="selfcheck">Open the tester</button></div>`}
   <div class="setgrid">
     <section class="panel"><h2>Deaf &amp; Hard of Hearing</h2><p class="muted" style="margin:6px 0 4px">This app never uses sound for alerts, timers or rewards. Every cue is visual.</p>
       ${sel('countdown', 'Countdown before recording', 'Big numbers on screen before the camera starts.', [[0, 'None'], [3, '3 seconds'], [5, '5 seconds']])}
@@ -669,6 +668,7 @@ function viewSettings() {
       <div class="panel"><h2>Offline &amp; storage</h2>
         <p class="muted" style="margin:6px 0">Words, phrases, messages, drawings, photos, videos, projects and tracking logs are saved <b>on this device</b> as soon as they're made. No internet is needed to capture or save.</p>
         <div class="setrow"><span><b>Connection</b><small>${navigator.onLine ? 'Online now.' : 'Offline now. Everything still saves.'}</small></span><span class="net ${navigator.onLine ? 'on' : 'off'}">${navigator.onLine ? 'Online' : 'Offline'}</span></div>
+        ${SANDBOX ? '' : `<div class="setrow"><span><b><span aria-hidden="true">🩺</span> Dev Kit tester</b><small>Tests every feature, or one at a time, on made-up students. Real student work is never touched. The report sends itself when it's done.</small></span><button class="btn primary" data-act="selfcheck">Open the tester</button></div>`}
         <div class="setrow"><span><b>Works without internet</b><small id="offlineState">Checking…</small></span></div>
         <div class="setrow"><span><b>Saved data</b><small id="schemaState">Checking…</small></span></div>
         <div class="setrow"><span><b>Space used</b><small id="storageUse">Checking…</small></span></div>
