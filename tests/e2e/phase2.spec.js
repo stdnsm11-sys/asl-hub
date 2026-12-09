@@ -70,6 +70,8 @@ test.describe('BR-2 Student mode and Grown-up area', () => {
       texts.push(await page.locator('body').innerText());
     }
     await page.getByRole('button', { name: /^Tracking/ }).click();
+    await page.getByRole('button', { name: /Reports/ }).click();
+    texts.push(await page.locator('body').innerText());
     await page.getByRole('button', { name: /Log a sign/ }).click();
     texts.push(await page.locator('body').innerText());
     for (const t of texts) expect(t).not.toMatch(/\b(he|his|him)\b/i);

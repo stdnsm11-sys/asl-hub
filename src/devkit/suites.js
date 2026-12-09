@@ -6,6 +6,13 @@ import { SANDBOX_DB } from '../db.js';
 
 const PIN = '1234';
 const snap = () => snapshot(indexedDB, SANDBOX_DB);
+function readAll(store) {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(SANDBOX_DB);
+    r.onerror = () => rej(r.error);
+    r.onsuccess = () => { const db = r.result; const q = db.transaction(store).objectStore(store).getAll(); q.onsuccess = () => { db.close(); res(q.result); }; q.onerror = () => { db.close(); rej(q.error); }; };
+  });
+}
 const GROWN_NAMES = ['Tracking', 'Settings', 'Review', 'Manage', 'Grown-up review', 'Message as grown-up', 'Add a student'];
 
 async function pickA(d) { await d.tap('Demo Student A'); await d.el('h1.hi'); }
@@ -63,7 +70,7 @@ export const SUITES = [
     const texts = [d.bodyText()];
     await unlock(d);
     for (const tab of [/^Tracking/, /^Manage/, /^Settings/, /^Review/]) { await d.tap(tab); await sleep(150); texts.push(d.bodyText()); }
-    await d.tap(/^Tracking/); await d.tap(/Log a sign/); await sleep(150); texts.push(d.bodyText());
+    await d.tap(/^Tracking/); await d.tap(/Reports/); texts.push(d.bodyText()); await d.tap(/Log a sign/); await sleep(150); texts.push(d.bodyText());
     await t.step('No "he", "his" or "him" on any screen', () => { const hit = texts.find((x) => /\b(he|his|him)\b/i.test(x)); expect(!hit, 'Found: ' + (hit || '').match(/.{0,30}\b(he|his|him)\b.{0,30}/i)?.[0]); });
     await t.step('Tracking says "Why they signed"', () => expect(texts.join(' ').includes('Why they signed'), 'Missing "Why they signed"'));
   } },
@@ -123,6 +130,118 @@ export const SUITES = [
     await t.step('Saving a word on a full iPad shows "This iPad is full"', async () => { await drawWord(d, 'cup'); await d.waitFor(() => d.$('[role="alertdialog"]') && d.$('[role="alertdialog"]').textContent.includes('This iPad is full'), 'the warning'); });
     W.IDBObjectStore.prototype.put = put;
     await t.step('Nothing already saved was lost', async () => { const s = await snap(); expect(JSON.stringify(s.mediaSums) === JSON.stringify(before.mediaSums), 'Saved media changed'); });
+  } },
+
+  { id: 'focus', name: 'This week words (Focus words)', run: async (t, d) => {
+    await pickA(d);
+    await d.tap('My Dictionary');
+    await t.step('No This week chip before anything is starred', () => expect(!d.buttons(/This week/).length, 'This week chip is showing'));
+    await d.tap('apple');
+    await t.step('Star is a grown-up tool and needs the PIN', async () => {
+      d.$('details.adult').open = true; await sleep(100);
+      await d.tap(/Star for This week/); await d.el('input.bigin');
+      await d.fill('input.bigin', PIN); await d.submit('input.bigin');
+      await d.text('Starred for This week.');
+    });
+    await t.step('The word is saved with its star', async () => { const s = await readAll('words'); expect(s.find((w) => w.id === 'w_apple').focus === true, 'Not saved'); });
+    await d.tap('Back to my dictionary');
+    await t.step('This week chip shows only starred words', async () => {
+      await d.tap(/This week/);
+      const cards = d.$$('#grid .card').map((c) => c.getAttribute('aria-label'));
+      expect(cards.length === 1 && cards[0] === 'apple', 'Showing: ' + cards.join(', '));
+    });
+    await t.step('One tap shows every word again', async () => { await d.tap(/This week/); expect(d.$$('#grid .card').length === 2, `${d.$$('#grid .card').length} cards`); });
+    await t.step('Starred card shows a star', () => expect(!!d.$('.card[aria-label="apple"] .focusstar'), 'No star on the card'));
+  } },
+
+  { id: 'dictswitch', name: 'Words / Phrases switch and built-in pictures', run: async (t, d) => {
+    await pickA(d);
+    await d.tap('My Dictionary');
+    await t.step('Words / Phrases switch is on My Dictionary', async () => { await d.button(/Words$/); await d.button(/Phrases$/); });
+    await t.step('Phrases shows the saved phrase', async () => { await d.tap(/Phrases$/); await d.waitFor(() => d.$('[aria-label="more apple please"]'), 'the phrase card'); });
+    await t.step('Words brings the words back', async () => { await d.tap(/Words$/); await d.waitFor(() => d.$$('#grid .card').length === 2, 'two word cards'); });
+    await t.step('No outside picture search anywhere', () => expect(!d.$('a[href*="google"]'), 'A Google link is showing'));
+    await d.tap('more');
+    await t.step('Word page has no more than 4 big student actions', () => {
+      const shown = d.$$('main .capbtn, main .btn.blue.big').filter((b) => d.visible(b) && !b.closest('details'));
+      expect(shown.length <= 4, `${shown.length} actions`);
+    });
+    await t.step('Log spontaneous use is a grown-up tool', () => expect(!d.buttons(/Log spontaneous use/).some((b) => !b.closest('details:not([open])')), 'Showing to students'));
+    await t.step('Pick a built-in picture (works offline)', async () => {
+      await d.tap(/Pick a picture/);
+      await d.waitFor(() => d.$$('.pbpic').length >= 1, 'the picture grid');
+      await d.tap(/Best match/);
+      await d.tap('Picture: more');
+      await d.text('Picture saved.');
+    });
+    await t.step('Picture is saved on the word', async () => { const s = await readAll('words'); expect(!!s.find((w) => w.id === 'w_more').refId, 'No picture saved'); });
+  } },
+
+  { id: 'presets', name: 'Ready-made setups per student', run: async (t, d) => {
+    await pickA(d);
+    await unlock(d);
+    await d.tap(/^Manage/);
+    await t.step('Each student starts as Custom (nothing changed)', () => expect(!d.$('[data-act="preset"].on'), 'A setup is already picked'));
+    await t.step('Pre-reader asks first, then applies', async () => {
+      await d.tap(d.$('[data-act="preset"][data-id="p_demo1"][data-p="prereader"]'));
+      await d.tap('Use it');
+      await d.text('Demo Student A: Pre-reader.');
+    });
+    await t.step('Pre-reader: no written words, sound off, Projects and Messages hidden', async () => {
+      const s = await readAll('profiles'); const p = s.find((x) => x.id === 'p_demo1').prefs;
+      expect(p.preset === 'prereader' && p.hidePrint === true && p.recordSound === false && p.showProjects === false && p.showMessages === false, JSON.stringify(p));
+    });
+    await t.step('Old settings for this student are kept (video length)', async () => { const s = await readAll('profiles'); expect(s.find((x) => x.id === 'p_demo1').prefs.videoLength === 3, 'Video length changed'); });
+    await t.step('Student B is not changed', async () => { const s = await readAll('profiles'); expect(!s.find((x) => x.id === 'p_demo2').prefs.preset, 'Student B changed'); });
+    await d.tap(/^Back to/);
+    await t.step('Student Home shows 3 tiles and no written words', async () => {
+      await d.el('h1.hi');
+      expect(d.$$('.bigtile').length === 3, `${d.$$('.bigtile').length} tiles`);
+      expect(d.doc.body.classList.contains('np'), 'Written words still showing');
+    });
+    await t.step('Older student turns everything back on', async () => {
+      await unlock(d); await d.tap(/^Manage/);
+      await d.tap(d.$('[data-act="preset"][data-id="p_demo1"][data-p="older"]'));
+      await d.text('Demo Student A: Older student.');
+      const s = await readAll('profiles'); const p = s.find((x) => x.id === 'p_demo1').prefs;
+      expect(p.hidePrint === false && p.showProjects === true && p.showMessages === true && p.recordSound === false, JSON.stringify(p));
+    });
+  } },
+
+  { id: 'quicklog', name: 'Quick log and IEP summary', run: async (t, d) => {
+    try { d.win.localStorage.removeItem('hub-quicklog'); } catch (e) { /* ignore */ }
+    await pickA(d);
+    await unlock(d);
+    await t.step('Tracking opens on Quick log', async () => { await d.tap(/^Tracking/); await d.text('Quick log'); await d.el('#qlSave'); });
+    await t.step('Save waits until a word is picked', () => expect(d.$('#qlSave').disabled, 'Save is on with no word'));
+    await t.step('Log a word in 2 taps (word, Save)', async () => {
+      const before = (await snap()).counts.slt;
+      await d.tap(d.$('[data-act="ql-word"][data-w="w_more"]'));
+      await d.tap(/^Save$/);
+      await d.text('Logged “more”.');
+      const s = await snap(); expect(s.counts.slt === before + 1, `${s.counts.slt - before} saved`);
+    });
+    await t.step('Answers stay picked for next time', async () => {
+      await d.tap(d.$('[data-act="ql-chip"][data-field="place"][data-val="Classroom"]'));
+      await d.tap(d.$('[data-act="ql-chip"][data-field="partner"][data-val="Teacher"]'));
+      await d.tap(d.$('[data-act="ql-word"][data-w="w_apple"]'));
+      await d.tap(/^Save$/); await d.text('Logged “apple”.');
+      expect(!!d.$('[data-act="ql-chip"][data-field="place"][data-val="Classroom"].on'), 'Where was cleared');
+    });
+    await t.step('A new word can be typed', async () => {
+      await d.fill('#qlOther', 'cookie');
+      await d.tap(/^Save$/); await d.text('Logged “cookie”.');
+      const s = await readAll('slt'); const e = s.find((x) => x.word === 'cookie'); expect(e && !e.wordId && e.place === 'Classroom' && e.partner === 'Teacher', JSON.stringify(e));
+    });
+    await t.step('Reports keep the old log and the new ones', async () => { await d.tap(/Reports/); await d.text('Spontaneous Language Tracking'); await d.text('Signed but not in the dictionary yet'); });
+    await t.step('IEP summary opens with the totals', async () => {
+      await d.tap(/All time/);
+      await d.tap(/Print IEP summary/);
+      await d.el('#iepBody');
+      const txt = d.$('#iepBody').innerText;
+      expect(/Signs logged\s*4/.test(txt) && /Different words\s*3/.test(txt), txt.slice(0, 200));
+      await d.tap('Close');
+    });
   } },
 
   { id: 'screens', name: 'Every screen opens without errors', run: async (t, d, ctx) => {

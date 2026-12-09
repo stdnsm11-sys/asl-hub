@@ -317,3 +317,31 @@ body.dk-open{overflow:hidden}
 .dk-stage iframe{flex:1;width:100%;border:2px solid var(--line);border-radius:12px;background:#fff}
 .dk-copy{width:100%;height:120px}
 .dk-send{font-weight:700;color:var(--muted)}.dk-send.ok{color:var(--green)}.dk-send.wait{color:#8A4A00}
+/* Phase 3: Words / Phrases switch, This week focus words */
+.segs{display:inline-flex;border:2px solid var(--line2);border-radius:999px;overflow:hidden;background:var(--card)}
+.seg{min-height:52px;padding:0 18px;font-weight:700;display:inline-flex;align-items:center;gap:6px;border:0;background:transparent}
+.seg.on{background:var(--ink);color:var(--bg)}
+.card{position:relative}
+.focusstar{position:absolute;top:8px;left:8px;color:#E0A100;background:var(--card);border-radius:999px;padding:4px;line-height:0;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.chip.focus{border-color:#E0A100}
+.chip.focus .ic{color:#E0A100}
+.chip.focus.on{background:#E0A100;border-color:#E0A100;color:#1A1300}
+.chip.focus.on .ic{color:#1A1300}
+/* Phase 3: built-in pictures */
+.sheet.wide{max-width:860px;width:calc(100vw - 32px)}
+.pbgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;max-height:52vh;overflow:auto;padding:4px}
+.pbpic{display:flex;flex-direction:column;align-items:center;gap:4px;min-height:110px;padding:8px;border-radius:16px;border:2px solid var(--line);background:var(--card);color:var(--ink)}
+.pbe{font-size:56px;line-height:1.1}
+.pbn{font-weight:700;font-size:.95rem}
+body.np .pbn{display:none}
+/* Phase 3: Quick log and IEP summary */
+.qlgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin:12px 0}
+.iep h1{font-size:1.6rem;margin:0 0 6px}
+.iep h2{font-size:1.15rem;margin:10px 0 4px}
+.iepstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:10px 0}
+.iepstats>div{border:2px solid var(--line);border-radius:12px;padding:8px}
+.iepstats span{display:block;font-size:.9rem}
+.iepstats b{font-size:1.6rem}
+.iepcols{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 18px}
+.iep ul{margin:0;padding-left:20px}
+@media print{#print.iep{font-size:12pt}#print.iep h1{font-size:20pt}#print.iep .iepstats>div{border:1.5pt solid #000}}

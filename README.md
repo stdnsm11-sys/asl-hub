@@ -31,3 +31,11 @@ Netlify builds from this repo (`netlify.toml`). Deploy previews and branch deplo
 ## Privacy
 
 Never commit student names, videos, backups or other student information. Test data in `tests/` is made up.
+
+## Phase 3 (Dec 2026, test copy)
+- **This week words:** a grown-up stars up to 5 words per student (word page, Grown-up tools). My Dictionary gets a "This week" chip.
+- **Words / Phrases switch** on My Dictionary.
+- **Built-in pictures:** "Pick a picture" offers about 200 simple pictures by category. They are drawn on the device and saved as the word's picture. There is no outside picture search.
+- **Ready-made setups** in Manage: Pre-reader, Beginning reader and Older student. Record sound stays off. Students keep their own settings ("Custom") until a setup is picked.
+- **Quick log:** Tracking opens on a quick logger (tap the word, then Save; the other answers stay picked). Reports has **Print IEP summary**.
+- The Dev Kit has suites for each feature: focus, dictswitch, presets and quicklog.

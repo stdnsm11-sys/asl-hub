@@ -2,6 +2,7 @@ import { openDB, getMeta, DB_VERSION } from './db.js';
 import { registerSW } from 'virtual:pwa-register';
 import { makePinRecord, checkPin } from './pin.js';
 import { SANDBOX } from './db.js';
+import { PICTURES, bestMatches, pictureBlob } from './pictures.js';
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -150,7 +151,7 @@ async function hydrate(root) {
 const S = {
   words: [], projects: [], slt: [], phrases: [], attempts: [], messages: [], profiles: [], profileId: null, review: null, migrated: null,
   settings: Object.assign({}, DEFAULTS),
-  route: { name: 'dict' }, q: '', cat: 'All', adultUntil: 0,
+  route: { name: 'dict' }, q: '', cat: 'All', adultUntil: 0, dictMode: 'words', focusOnly: false,
   draft: null, sltDraft: null, sltRange: 'week', dbError: null
 };
 const fmtWord = (w) => { const c = S.settings.wordCase; return c === 'upper' ? w.toUpperCase() : c === 'lower' ? w.toLowerCase() : w; };
@@ -175,7 +176,7 @@ async function migrateProfiles(kv) {
 async function activateProfile(id) {
   const pr = profileById(id); if (!pr) return;
   try { clearPending(); } catch (e) { /* none */ }
-  S.draft = null; S.sltDraft = null; S.q = ''; S.cat = 'All';
+  S.draft = null; S.sltDraft = null; S.q = ''; S.cat = 'All'; S.dictMode = 'words'; S.focusOnly = false;
   S.profileId = id;
   const [w, p, l, ph, at] = await Promise.all([getAll('words'), getAll('projects'), getAll('slt'), getAll('phrases'), getAll('attempts')]);
   const mine = (r) => r.profileId === id;
@@ -240,7 +241,7 @@ function cardHTML(w) {
   const kinds = [...new Set(w.versions.map((x) => x.kind))];
   return `<button class="card" data-act="open" data-id="${w.id}" aria-label="${esc(fmtWord(w.word))}">
     <div class="media k-${v ? v.kind : ''}">${mediaInner(v)}<div class="badge">${kinds.map((k) => `<span title="${KIND_LABEL[k]}">${icon(KIND_ICON[k], 16)}</span>`).join('')}</div></div>
-    <div class="cw">${esc(fmtWord(w.word))}</div></button>`;
+    ${w.focus ? `<span class="focusstar" title="This week">${icon('star', 22)}</span>` : ''}<div class="cw">${esc(fmtWord(w.word))}</div></button>`;
 }
 
 /* ---------- iPad: add to Home Screen banner ---------- */
@@ -253,7 +254,7 @@ function a2hsBanner() {
 }
 
 /* ---------- views ---------- */
-const GROWN_ROUTES = new Set(['review', 'slt', 'sltNew', 'settings', 'manage']);
+const GROWN_ROUTES = new Set(['review', 'slt', 'sltNew', 'sltQuick', 'settings', 'manage']);
 function reviewCount() {
   const msgs = S.messages.filter((m) => m.status === 'pending').length;
   const att = ((S.review && S.review.attempts) || []).filter((a) => a.toTeacher && a.status === 'new' && a.mediaId).length;
@@ -264,7 +265,7 @@ function topbar() {
   const pr = me();
   const net = `<div id="net" class="net ${navigator.onLine ? 'on' : 'off'}">${netLabel()}</div>`;
   if (S.grown) {
-    const sec = { review: 'review', slt: 'slt', sltNew: 'slt', manage: 'manage', settings: 'settings' }[r];
+    const sec = { review: 'review', slt: 'slt', sltNew: 'slt', sltQuick: 'slt', manage: 'manage', settings: 'settings' }[r];
     const tab = (id, label, ic, act, extra = '') => `<button class="tab ${sec === id ? 'on' : ''}" data-act="${act}" ${sec === id ? 'aria-current="page"' : ''}>${icon(ic, 20)}${label}${extra}</button>`;
     const n = reviewCount();
     return `<header class="top grownbar">
@@ -291,7 +292,7 @@ function render() {
   const r = S.route.name;
   let html;
   if (S.dbError) html = `<div class="panel"><h2>Saving is turned off</h2><p>This browser blocked storage (${esc(S.dbError)}). If this is a private window, open the app in a normal window.</p></div>`;
-  else html = ({ who: viewWho, home: viewHome, dict: viewDict, word: viewWord, new: viewNew, phrases: viewPhrases, phrase: viewPhrase, practice: viewPractice, review: viewReview, manage: viewManage, messages: viewMessages, projects: viewProjects, project: viewProject, slt: viewSlt, sltNew: viewSltNew, settings: viewSettings }[r] || viewHome)();
+  else html = ({ who: viewWho, home: viewHome, dict: viewDict, word: viewWord, new: viewNew, phrases: viewPhrases, phrase: viewPhrase, practice: viewPractice, review: viewReview, manage: viewManage, messages: viewMessages, projects: viewProjects, project: viewProject, slt: viewSlt, sltNew: viewSltNew, sltQuick: viewSltQuick, settings: viewSettings }[r] || viewHome)();
   $('#app').innerHTML = (SANDBOX ? '<div class="sandboxbar">Test copy · made-up students</div>' : '') + topbar() + `<main id="main">${html}</main>` + devkitButton();
   hydrate($('#app'));
   if (r === 'settings') fillStorageInfo();
@@ -302,7 +303,7 @@ function go(route) { S.route = route; render(); window.scrollTo(0, 0); }
 
 function filteredWords() {
   const q = S.q.trim().toLowerCase();
-  return sortedWords().filter((w) => (S.cat === 'All' || (w.category || 'Other') === S.cat) && (!q || w.word.toLowerCase().includes(q)));
+  return sortedWords().filter((w) => (!S.focusOnly || w.focus) && (S.cat === 'All' || (w.category || 'Other') === S.cat) && (!q || w.word.toLowerCase().includes(q)));
 }
 function gridHTML() {
   if (!S.words.length) return `<div class="empty panel" style="grid-column:1/-1"><h2>My dictionary is empty</h2><p class="muted">Make the first word: type it, then draw it, take a photo, or record a video of the sign.</p><button class="btn primary big" data-act="new-word">${icon('plus')} Make my first word</button></div>`;
@@ -310,7 +311,22 @@ function gridHTML() {
   if (!list.length) return `<div class="empty" style="grid-column:1/-1"><p class="muted">No words match.</p><button class="btn primary" data-act="new-word">${icon('plus')} Make “${esc(S.q)}”</button></div>`;
   return list.map(cardHTML).join('');
 }
+const FOCUS_MAX = 5;
+const focusWords = () => S.words.filter((w) => w.focus);
+function dictToggleHTML() {
+  const b = (m, ic, l) => `<button class="seg ${S.dictMode === m ? 'on' : ''}" data-act="dict-mode" data-mode="${m}" aria-pressed="${S.dictMode === m}">${icon(ic, 22)} ${l}</button>`;
+  return `<div class="segs" role="group" aria-label="Show">${b('words', 'book', 'Words')}${b('phrases', 'video', 'Phrases')}</div>`;
+}
+function viewDictPhrases() {
+  const list = S.phrases.slice().sort(byNewest);
+  return `<div class="row spread"><div><h1>My Dictionary</h1><div class="muted">${list.length} phrase${list.length === 1 ? '' : 's'}</div></div>${dictToggleHTML()}
+    <button class="btn primary big" data-act="new-phrase">${icon('plus')} New phrase</button></div>
+    <div class="grid" style="margin-top:14px">${list.length ? list.map(phraseCardHTML).join('') : `<div class="empty panel" style="grid-column:1/-1"><h2>No phrases yet</h2><p class="muted">Type what you want to say, then record yourself signing it.</p><button class="btn primary big" data-act="new-phrase">${icon('plus')} Make my first phrase</button></div>`}</div>`;
+}
 function viewDict() {
+  if (S.dictMode === 'phrases') return viewDictPhrases();
+  const nFocus = focusWords().length;
+  if (!nFocus) S.focusOnly = false;
   const cats = ['All', ...[...new Set(S.words.map((w) => w.category || 'Other'))].sort()];
   if (!cats.includes(S.cat)) S.cat = 'All';
   const days = S.settings.lastBackup ? (Date.now() - new Date(S.settings.lastBackup)) / 864e5 : Infinity;
@@ -318,9 +334,10 @@ function viewDict() {
     ? `<div class="banner">${icon('download')}<span><b>Back up the dictionary.</b> Everything lives on this device only. ${S.settings.lastBackup ? 'Last backup ' + fmtDate(S.settings.lastBackup) + '.' : 'No backup yet.'}</span><button class="btn" data-act="backup">Back up now</button></div>` : '';
   return `<div class="row spread"><div><h1>My Dictionary</h1><div class="muted">${S.words.length} word${S.words.length === 1 ? '' : 's'} I made${S.words.length ? ' · press and hold a card for more' : ''}</div></div>
     <label class="search">${icon('search')}<span class="vh">Find a word</span><input id="q" type="search" placeholder="Find a word" value="${esc(S.q)}" autocomplete="off" autocapitalize="none"></label>
+    ${dictToggleHTML()}
     <button class="btn primary big" data-act="new-word">${icon('plus')} New word</button></div>
     ${a2hsBanner()}${backup}
-    ${S.words.length ? `<div class="chips" style="margin-top:14px" role="group" aria-label="Category">${cats.map((c) => `<button class="chip ${S.cat === c ? 'on' : ''}" data-act="cat" data-cat="${esc(c)}" aria-pressed="${S.cat === c}">${esc(c)}</button>`).join('')}</div>` : ''}
+    ${S.words.length ? `<div class="chips" style="margin-top:14px" role="group" aria-label="Category">${nFocus ? `<button class="chip focus ${S.focusOnly ? 'on' : ''}" data-act="focus-only" aria-pressed="${S.focusOnly}">${icon('star', 20)} This week</button>` : ''}${cats.map((c) => `<button class="chip ${S.cat === c ? 'on' : ''}" data-act="cat" data-cat="${esc(c)}" aria-pressed="${S.cat === c}">${esc(c)}</button>`).join('')}</div>` : ''}
     <div id="grid" class="grid">${gridHTML()}</div>`;
 }
 
@@ -347,9 +364,10 @@ function viewWord() {
         <button class="capbtn" data-act="add-ver" data-kind="video">${icon('video', 32)}Video</button>
       </div>
       <button class="btn blue big" data-act="to-project">${icon('folder')} Use in a project${inProjects ? ` <small>(in ${inProjects})</small>` : ''}</button>
-      <button class="btn" data-act="log-word">${icon('chart')} Log spontaneous use${uses ? ` <small>(${uses} logged)</small>` : ''}</button>
       <details class="adult"><summary>${icon('lock', 18)} Grown-up tools</summary>
         <div class="stack" style="margin-top:10px">
+          <button class="btn ghost" data-act="focus-toggle">${icon('star')} ${w.focus ? 'Take off This week' : 'Star for This week'}</button>
+          <button class="btn ghost" data-act="log-word">${icon('chart')} Log spontaneous use${uses ? ` <small>(${uses} logged)</small>` : ''}</button>
           ${v ? `<button class="btn ghost" data-act="check" data-v="${v.id}">${icon('check')} ${v.checked ? 'Remove teacher check' : 'Mark this one teacher checked'}</button>` : ''}
           ${v && v.id !== w.coverId ? `<button class="btn ghost" data-act="cover" data-v="${v.id}">Use this one on the card</button>` : ''}
           <button class="btn ghost" data-act="edit-word">${icon('pencil')} Change word or category</button>
@@ -463,8 +481,8 @@ function viewSlt() {
   const lowerDict = new Set(S.words.map((w) => w.word.trim().toLowerCase()));
   const missing = [...new Set(S.slt.filter((e) => !e.wordId && e.word && !lowerDict.has(e.word.trim().toLowerCase())).map((e) => e.word.trim()))];
   const ranges = [['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['all', 'All time']];
-  return `<div class="row spread"><div><h1>Spontaneous Language Tracking</h1><p class="muted" style="margin:4px 0 0">Log signs used outside lessons: what, where, with whom, and why.</p></div>
-    <div class="row"><button class="btn" data-act="slt-csv" ${S.slt.length ? '' : 'disabled'}>${icon('download')} Export CSV</button><button class="btn primary big" data-act="slt-new">${icon('plus')} Log a sign</button></div></div>
+  return `${sltSwitchHTML('reports')}<div class="row spread"><div><h1>Spontaneous Language Tracking</h1><p class="muted" style="margin:4px 0 0">Log signs used outside lessons: what, where, with whom, and why.</p></div>
+    <div class="row"><button class="btn" data-act="slt-csv" ${S.slt.length ? '' : 'disabled'}>${icon('download')} Export CSV</button><button class="btn" data-act="slt-iep" ${S.slt.length ? '' : 'disabled'}>${icon('print')} Print IEP summary</button><button class="btn primary big" data-act="slt-new">${icon('plus')} Log a sign</button></div></div>
   <div class="chips" style="margin-top:14px" role="group" aria-label="Time range">${ranges.map(([id, l]) => `<button class="chip ${S.sltRange === id ? 'on' : ''}" data-act="slt-range" data-r="${id}" aria-pressed="${S.sltRange === id}">${l}</button>`).join('')}</div>
   <div class="stats">
     <div class="stat"><span>Signs logged</span><b>${list.length}</b></div>
@@ -501,6 +519,93 @@ function sltMediaHTML() {
   const m = S.sltDraft.media;
   if (!m) return '';
   return `<div class="bigcard" style="max-width:320px"><div class="media k-${m.kind}">${m.kind === 'video' ? `<video src="${m.url}" controls playsinline></video>` : `<img alt="" src="${m.url}">`}</div></div><button class="btn ghost" data-act="slt-media-clear">Remove</button>`;
+}
+/* ----- Quick-log: tap a word, tap Save. Where / With whom / Why / How stay picked. ----- */
+const QL_KEY = 'hub-quicklog';
+function qlSticky() {
+  let d = {}; try { d = JSON.parse(localStorage.getItem(QL_KEY) || '{}'); } catch (e) { d = {}; }
+  if (!d.placeAt || Date.now() - d.placeAt > 30 * 60 * 1000) d.place = '';
+  return { place: d.place || '', partner: d.partner || '', purpose: d.purpose || '', cue: d.cue || 'spont' };
+}
+function qlRemember(q) { try { localStorage.setItem(QL_KEY, JSON.stringify({ place: q.place, placeAt: Date.now(), partner: q.partner, purpose: q.purpose, cue: q.cue })); } catch (e) { /* ignore */ } }
+function qlWords() {
+  const out = []; const add = (w) => { if (w && !out.includes(w)) out.push(w); };
+  focusWords().forEach(add);
+  S.slt.slice().sort((a, b) => b.at.localeCompare(a.at)).forEach((e) => add(e.wordId && wordById(e.wordId)));
+  S.words.slice().sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || '')).forEach(add);
+  return out.slice(0, 8);
+}
+function sltSwitchHTML(on) {
+  const b = (id, act, ic, l) => `<button class="seg ${on === id ? 'on' : ''}" data-act="${act}" aria-pressed="${on === id}">${icon(ic, 22)} ${l}</button>`;
+  return `<div class="segs" role="group" aria-label="Tracking" style="margin-bottom:12px">${b('quick', 'slt-quick', 'plus', 'Quick log')}${b('reports', 'slt-reports', 'chart', 'Reports')}</div>`;
+}
+function viewSltQuick() {
+  if (!S.ql || S.ql.profileId !== S.profileId) S.ql = Object.assign({ profileId: S.profileId, wordId: null, other: '' }, qlSticky());
+  const q = S.ql; const pr = me();
+  const ws = qlWords();
+  const today = rangeStart('today');
+  const nToday = S.slt.filter((e) => new Date(e.at) >= today).length;
+  const qchips = (field, options) => `<div class="chips" role="group" aria-label="${field}">${options.map((o) => { const id = typeof o === 'string' ? o : o.id; const l = typeof o === 'string' ? o : o.label; const sel = q[field] === id; return `<button class="chip ${sel ? 'on' : ''}" data-act="ql-chip" data-field="${field}" data-val="${esc(id)}" aria-pressed="${sel}">${esc(l)}</button>`; }).join('')}</div>`;
+  const can = !!(q.wordId || q.other.trim());
+  return `${sltSwitchHTML('quick')}<div class="row spread"><div><h1>Quick log${pr ? ` · ${esc(pr.name)}` : ''}</h1><p class="muted" style="margin:4px 0 0">Tap the word, then Save. The other answers stay picked for next time. Logged today: <b id="qlToday">${nToday}</b></p></div>
+    <button class="btn primary big" id="qlSave" data-act="ql-save" ${can ? '' : 'disabled'}>${icon('check')} Save</button></div>
+  <div class="panel stack" style="margin-top:12px"><span class="lbl">Which word?</span>
+    <div class="picks">${ws.length ? ws.map((w) => { const v = coverOf(w); return `<button class="pick ${q.wordId === w.id ? 'on' : ''}" data-act="ql-word" data-w="${w.id}" aria-pressed="${q.wordId === w.id}" aria-label="${esc(fmtWord(w.word))}"><span class="media k-${v ? v.kind : ''}">${mediaInner(v)}</span><span class="cw">${w.focus ? icon('star', 16) + ' ' : ''}${esc(fmtWord(w.word))}</span></button>`; }).join('') : '<p class="muted">No dictionary words yet. Type the word below.</p>'}</div>
+    <label class="stack"><span>Another word? Type it:</span><input id="qlOther" class="txt" value="${esc(q.other)}" autocomplete="off" autocapitalize="none" list="qlList"></label>
+    <datalist id="qlList">${sortedWords().map((w) => `<option value="${esc(w.word)}">`).join('')}</datalist></div>
+  <div class="qlgrid">
+    <div class="panel stack"><span class="lbl">Where</span>${qchips('place', PLACES)}</div>
+    <div class="panel stack"><span class="lbl">With whom</span>${qchips('partner', PARTNERS)}</div>
+    <div class="panel stack"><span class="lbl">Why they signed</span>${qchips('purpose', PURPOSES)}</div>
+    <div class="panel stack"><span class="lbl">How it happened</span>${qchips('cue', CUES)}</div>
+  </div>
+  <button class="btn ghost" data-act="ql-more">${icon('camera')} Add a photo, video or note instead</button>`;
+}
+async function quickSave(b) {
+  const q = S.ql; const other = q.other.trim();
+  let wordId = q.wordId;
+  if (!wordId && other) { const m = S.words.find((w) => w.word.trim().toLowerCase() === other.toLowerCase()); if (m) wordId = m.id; }
+  if (!wordId && !other) return toast('Tap a word or type it first.');
+  if (b) b.disabled = true;
+  const entry = { id: uid(), profileId: S.profileId, at: now(), wordId: wordId || null, word: wordId ? wordById(wordId).word : other, place: q.place, partner: q.partner, purpose: q.purpose, cue: q.cue || 'spont', note: '', loggedBy: S.settings.adultName || '', mediaId: null, posterId: null, kind: null, createdAt: now(), via: 'quick' };
+  try {
+    await putOne('slt', entry); S.slt.push(entry); qlRemember(q);
+    q.wordId = null; q.other = '';
+    toast(`Logged “${fmtWord(entry.word)}”.`); render();
+  } catch (err) { if (b) b.disabled = false; toast('Could not save. ' + saveWhy(err)); }
+}
+/* ----- IEP summary: one printable page for the chosen time range ----- */
+function iepSummary() {
+  const start = rangeStart(S.sltRange);
+  const list = S.slt.filter((e) => new Date(e.at) >= start);
+  const n = list.length;
+  const pct = (k) => n ? Math.round((list.filter((e) => e.cue === k).length / n) * 100) : 0;
+  const words = new Set(list.map((e) => entryWord(e).toLowerCase()));
+  const first = list.length ? list.map((e) => e.at).sort()[0] : null;
+  return {
+    n, unique: words.size, spont: pct('spont'), env: pct('env'), cue: pct('cue'),
+    places: countBy(list, (e) => e.place), partners: countBy(list, (e) => e.partner), purposes: countBy(list, (e) => e.purpose),
+    top: countBy(list, (e) => fmtWord(entryWord(e))).slice(0, 12),
+    from: S.sltRange === 'all' ? first : start.toISOString(), to: now()
+  };
+}
+function iepHTML() {
+  const x = iepSummary(); const pr = me();
+  const li = (pairs) => pairs.length ? `<ul>${pairs.map(([k, v]) => `<li>${esc(k)}: <b>${v}</b></li>`).join('')}</ul>` : '<p>None logged.</p>';
+  return `<h1>Signing outside lessons: summary</h1>
+    <p><b>${esc(pr ? pr.name : '')}</b> · ${fmtDate(x.from)} to ${fmtDate(x.to)}</p>
+    <div class="iepstats"><div><span>Signs logged</span><b>${x.n}</b></div><div><span>Different words</span><b>${x.unique}</b></div><div><span>Fully spontaneous</span><b>${x.spont}%</b></div><div><span>Something they saw prompted it</span><b>${x.env}%</b></div><div><span>After an adult cue</span><b>${x.cue}%</b></div></div>
+    <div class="iepcols"><div><h2>Why they signed</h2>${li(x.purposes)}</div><div><h2>Where (${x.places.length} places)</h2>${li(x.places)}</div><div><h2>With whom (${x.partners.length} partners)</h2>${li(x.partners)}</div><div><h2>Words used most</h2>${li(x.top)}</div></div>`;
+}
+function openIep() {
+  const el = openLayer(`<div class="sheet wide"><div id="iepBody" class="iep">${iepHTML()}</div><div class="row" style="justify-content:flex-end"><button class="btn ghost" data-iep="no">Close</button><button class="btn primary" data-iep="print">${icon('print')} Print</button></div></div>`);
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-iep]'); if (!b) return;
+    if (b.dataset.iep === 'no') return closeLayer(el);
+    let box = $('#print'); if (box) box.remove();
+    box = document.createElement('div'); box.id = 'print'; box.className = 'iep'; box.innerHTML = iepHTML(); document.body.appendChild(box);
+    try { window.print(); } catch (err) { toast('Printing is not available here.'); }
+  });
 }
 function viewSltNew() {
   const d = S.sltDraft;
@@ -1084,16 +1189,15 @@ function projectPicker(w) {
 
 /* ---------- reference picture (helps remember the sign) ---------- */
 function refPanel(w) {
-  const off = !navigator.onLine;
   return `<div class="panel stack"><h3>${icon('camera', 20)} Picture to help me remember</h3>
-    ${w.refId ? `<div class="refimg"><img alt="Picture for ${esc(w.word)}" data-media="${w.refId}"></div>` : '<p class="muted" style="margin:0">No picture yet. Find one, then paste it here.</p>'}
-    <div class="row">${off ? `<button class="btn blue" disabled>${icon('search')} Find a picture</button>` : `<a class="btn blue" id="refFind" href="https://www.google.com/search?tbm=isch&safe=active&q=${encodeURIComponent(w.word.trim())}" target="_blank" rel="noopener noreferrer">${icon('search')} Find a picture</a>`}
+    ${w.refId ? `<div class="refimg"><img alt="Picture for ${esc(w.word)}" data-media="${w.refId}"></div>` : '<p class="muted" style="margin:0">No picture yet. Pick one from the built-in pictures, or use your own.</p>'}
+    <div class="row"><button class="btn blue" data-act="ref-builtin">${icon('star')} Pick a picture</button>
       <button class="btn" data-act="ref-paste">${icon('file')} Paste</button>
       <button class="btn ghost" data-act="ref-file">${icon('upload')} Choose file</button>
       <button class="btn ghost" data-act="ref-photo">${icon('camera')} Take a photo</button>
       ${w.refId ? `<button class="btn danger" data-act="ref-clear">${icon('trash')} Remove</button>` : ''}</div>
     <div id="pasteZone" class="pastezone" contenteditable="true" role="textbox" aria-label="Paste a picture here" inputmode="none" spellcheck="false">Tap here, then choose Paste</div>
-    <small class="muted">${off ? 'Offline: you can still paste or choose a picture you already have. ' : 'Find opens a picture search in a new tab. Copy a picture there, come back, and tap Paste. '}The picture stays on this device.</small></div>`;
+    <small class="muted">The built-in pictures work without internet. Every picture stays on this device.</small></div>`;
 }
 async function setReference(w, blob) {
   try {
@@ -1266,6 +1370,31 @@ function viewMessages() {
   <p class="muted" style="margin:4px 0 0">A grown-up checks every message before other students see it.</p>
   <div class="msgs">${msgs.length ? msgs.map(msgHTML).join('') : '<p class="muted">No messages yet.</p>'}</div>`;
 }
+/* ----- ready-made setups (presets). Record sound stays off in every one. ----- */
+const PRESETS = {
+  prereader: { label: 'Pre-reader', hint: 'Pictures and signs only. No written words. Bigger text. Projects and Messages hidden.', v: { hidePrint: true, captions: false, textSize: 'large', practicePrint: false, practicePic: true, recordSound: false, showProjects: false, showMessages: false } },
+  beginning: { label: 'Beginning reader', hint: 'Pictures with big words and captions. Projects on, Messages hidden.', v: { hidePrint: false, captions: true, textSize: 'large', practicePrint: true, practicePic: true, recordSound: false, showProjects: true, showMessages: false } },
+  older: { label: 'Older student', hint: 'Everything on, normal text size.', v: { hidePrint: false, captions: true, textSize: 'normal', practicePrint: true, practicePic: true, recordSound: false, showProjects: true, showMessages: true } }
+};
+function presetOf(pr) {
+  const p = pr && pr.prefs || {}; const pre = PRESETS[p.preset];
+  if (!pre) return null;
+  const val = (k) => (k === 'showProjects' || k === 'showMessages') ? p[k] !== false : (p[k] !== undefined ? p[k] : DEFAULTS[k]);
+  return Object.entries(pre.v).every(([k, v]) => val(k) === v) ? p.preset : null;
+}
+function presetRowHTML(p) {
+  const cur = presetOf(p);
+  return `<div class="stack" style="margin:6px 0 10px"><div class="chips" role="group" aria-label="Setup for ${esc(p.name)}">${Object.entries(PRESETS).map(([id, x]) => `<button class="chip ${cur === id ? 'on' : ''}" data-act="preset" data-id="${p.id}" data-p="${id}" aria-pressed="${cur === id}">${x.label}</button>`).join('')}</div>
+    <small class="muted">${cur ? esc(PRESETS[cur].hint) : 'Custom: own settings. Pick a setup to change several at once.'}</small></div>`;
+}
+async function applyPreset(id, key) {
+  const pr = profileById(id); const pre = PRESETS[key]; if (!pr || !pre) return;
+  if (!presetOf(pr) && !(await confirmBox(`Use “${pre.label}” for ${pr.name}?`, 'This changes several settings at once. You can still fine-tune each one in Settings. Nothing saved is deleted.', 'Use it'))) return;
+  pr.prefs = Object.assign({}, pr.prefs, pre.v, { preset: key });
+  try { await putOne('profiles', pr); } catch (err) { toast('Could not save. ' + saveWhy(err)); return; }
+  if (pr.id === S.profileId) { Object.assign(S.settings, pre.v); applySettings(); }
+  toast(`${pr.name}: ${pre.label}.`); render();
+}
 function viewManage() {
   const row = (p, key, label) => `<label class="setrow"><span><b>${label}</b></span><input type="checkbox" class="sw" data-act="prof-toggle" data-id="${p.id}" data-key="${key}" ${p.prefs && p.prefs[key] === false ? '' : 'checked'}></label>`;
   return `<h1>Manage</h1>
@@ -1274,8 +1403,8 @@ function viewManage() {
       <div class="panel"><h2>Message board</h2><p class="muted" style="margin:6px 0">Post a message that every student sees right away.</p><button class="btn" data-act="msg-adult">${icon('plus')} Message as grown-up</button></div>
     </section>
     <section class="stack">
-      <div class="panel"><h2>What each student sees on Home</h2><p class="muted" style="margin:6px 0">My Dictionary, My phrases and Practice are always there. Turn the others off for students who are not ready. Nothing is deleted.</p>
-        ${S.profiles.map((p) => `<h3 class="row" style="margin:14px 0 4px">${avatar(p, 32)} ${esc(p.name)}</h3>${row(p, 'showProjects', 'My projects')}${row(p, 'showMessages', 'Messages')}`).join('')}
+      <div class="panel"><h2>Setup for each student</h2><p class="muted" style="margin:6px 0">Pick a ready-made setup, or turn My projects and Messages on and off yourself. Record sound stays off. Nothing is deleted.</p>
+        ${S.profiles.map((p) => `<h3 class="row" style="margin:14px 0 4px">${avatar(p, 32)} ${esc(p.name)}</h3>${presetRowHTML(p)}${row(p, 'showProjects', 'My projects')}${row(p, 'showMessages', 'Messages')}`).join('')}
       </div>
       ${schoolYearPanelHTML()}
     </section>
@@ -1407,19 +1536,42 @@ function viewPractice() {
   <div class="panel"><h2>From my teacher</h2>${fb.length ? fb.map((a) => `<div class="setrow"><span><b>${esc(a.label || 'Practice')}</b><small>${a.status === 'checked' ? 'Checked. Nice work!' : 'Keep practicing.'}${a.note ? ' ' + esc(a.note) : ''}</small></span><span class="${a.status === 'checked' ? 'ok' : 'muted'}">${a.status === 'checked' ? icon('check', 20) : ''}</span></div>`).join('') : '<p class="muted" style="margin:6px 0">Send a practice recording to your teacher to get feedback.</p>'}</div></div>
 `;
 }
+/* ----- built-in pictures: offline, nothing fetched from outside ----- */
+function pickBuiltin(word) {
+  return new Promise((resolve) => {
+    const cats = Object.keys(PICTURES);
+    const matches = bestMatches(word);
+    let cat = matches.length ? 'match' : (cats.find((c) => PICTURES[c].some(([n]) => String(word || '').toLowerCase().includes(n))) || cats[0]);
+    const el = openLayer(`<div class="sheet wide"><h2>Pick a picture${word ? ` for “${esc(word)}”` : ''}</h2>
+      <div class="chips" id="pbCats" role="group" aria-label="Picture group"></div>
+      <div class="pbgrid" id="pbGrid"></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-pb="no">Cancel</button></div></div>`);
+    const paint = () => {
+      $('#pbCats', el).innerHTML = (matches.length ? [['match', 'Best match']] : []).concat(cats.map((c) => [c, c])).map(([id, l]) => `<button class="chip ${cat === id ? 'on' : ''}" data-pbcat="${esc(id)}" aria-pressed="${cat === id}">${esc(l)}</button>`).join('');
+      const list = cat === 'match' ? matches.map((m) => [m.name, m.e]) : PICTURES[cat];
+      $('#pbGrid', el).innerHTML = list.map(([n, e]) => `<button class="pbpic" data-pb="pick" data-e="${esc(e)}" aria-label="Picture: ${esc(n)}"><span class="pbe" aria-hidden="true">${e}</span><span class="pbn">${esc(n)}</span></button>`).join('');
+    };
+    paint();
+    const done = (b) => { closeLayer(el); resolve(b || null); };
+    el.addEventListener('click', async (e) => {
+      const c = e.target.closest('[data-pbcat]'); if (c) { cat = c.dataset.pbcat; return paint(); }
+      const b = e.target.closest('[data-pb]'); if (!b) return;
+      if (b.dataset.pb === 'no') return done(null);
+      if (b.dataset.pb === 'pick') done(await pictureBlob(b.dataset.e));
+    });
+  });
+}
 /* ----- pictures (flash cards): pick, paste, photo or upload on the fly ----- */
 function pickPicture(label) {
   return new Promise((resolve) => {
-    const q = encodeURIComponent(String(label || 'picture').trim());
-    const off = !navigator.onLine;
     const el = openLayer(`<div class="sheet"><h2>Picture for “${esc(label || 'this card')}”</h2>
       <div class="stack">
-        ${off ? `<button class="btn blue wide" disabled>${icon('search')} Find a picture online (offline)</button>` : `<a class="btn blue wide" href="https://www.google.com/search?tbm=isch&safe=active&q=${q}" target="_blank" rel="noopener noreferrer">${icon('search')} Find a picture online</a>`}
+        <button class="btn blue wide" data-pc="builtin">${icon('star')} Pick a built-in picture</button>
         <button class="btn wide" data-pc="paste">${icon('file')} Paste a picture</button>
         <button class="btn wide" data-pc="photo">${icon('camera')} Take a photo</button>
         <button class="btn wide" data-pc="file">${icon('upload')} Choose from my pictures</button>
         <div id="picZone" class="pastezone" contenteditable="true" role="textbox" aria-label="Paste a picture here" inputmode="none" spellcheck="false">Tap here, then choose Paste</div>
-        <small class="muted">${off ? '' : 'Find opens a picture search in a new tab. Copy a picture there, come back, and tap Paste. '}The picture stays on this device.</small>
+        <small class="muted">The picture stays on this device.</small>
       </div><button class="btn ghost" data-pc="no">Cancel</button></div>`);
     const done = (b) => { closeLayer(el); resolve(b || null); };
     el.addEventListener('paste', (e) => {
@@ -1432,6 +1584,7 @@ function pickPicture(label) {
     el.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-pc]'); if (!b) return; const k = b.dataset.pc;
       if (k === 'no') return done(null);
+      if (k === 'builtin') { const bl = await pickBuiltin(label); if (bl) done(bl); return; }
       if (k === 'paste') {
         try {
           if (!navigator.clipboard || !navigator.clipboard.read) throw new Error('no clipboard');
@@ -1619,11 +1772,12 @@ document.addEventListener('click', async (e) => {
       if (on) vid.play().catch(() => {});
       break;
     }
+    case 'preset': await applyPreset(b.dataset.id, b.dataset.p); break;
     case 'prof-toggle': {
       const pr = profileById(b.dataset.id); if (!pr) break;
       pr.prefs = Object.assign({}, pr.prefs, { [b.dataset.key]: !!b.checked });
       try { await putOne('profiles', pr); } catch (err) { toast('Could not save. ' + saveWhy(err)); }
-      break;
+      render(); break;
     }
     case 'switch-student': if (S.profiles.length < 2) break; S.adultUntil = 0; S.grown = false; S.route = { name: 'who' }; render(); break;
     case 'pick-student': S.adultUntil = 0; S.grown = false; await activateProfile(b.dataset.id); render(); window.scrollTo(0, 0); break;
@@ -1752,9 +1906,25 @@ document.addEventListener('click', async (e) => {
   switch (a) {
     case 'go-dict': go({ name: 'dict' }); break;
     case 'go-projects': go({ name: 'projects' }); break;
-    case 'go-slt': if (await adult()) { S.grown = true; go({ name: 'slt' }); } break;
+    case 'go-slt': if (await adult()) { S.grown = true; go({ name: 'sltQuick' }); } break;
+    case 'slt-quick': go({ name: 'sltQuick' }); break;
+    case 'slt-reports': go({ name: 'slt' }); break;
+    case 'slt-iep': openIep(); break;
+    case 'ql-word': { const q = S.ql; q.wordId = q.wordId === b.dataset.w ? null : b.dataset.w; if (q.wordId) q.other = ''; render(); break; }
+    case 'ql-chip': { const q = S.ql; const f = b.dataset.field; q[f] = q[f] === b.dataset.val && f !== 'cue' ? '' : b.dataset.val; qlRemember(q); render(); break; }
+    case 'ql-save': await quickSave(b); break;
+    case 'ql-more': { const q = S.ql; newSltDraft({ wordId: q.wordId, other: q.wordId ? '' : q.other, place: q.place, partner: q.partner, purpose: q.purpose, cue: q.cue }); go({ name: 'sltNew' }); break; }
     case 'go-settings': if (await adult()) { S.grown = true; go({ name: 'settings' }); } break;
     case 'cat': S.cat = b.dataset.cat; render(); break;
+    case 'focus-only': S.focusOnly = !S.focusOnly; render(); break;
+    case 'dict-mode': S.dictMode = b.dataset.mode === 'phrases' ? 'phrases' : 'words'; S.focusOnly = false; render(); break;
+    case 'focus-toggle': {
+      if (!(await adult())) return; const w = curWord(); if (!w) return;
+      if (!w.focus && focusWords().length >= FOCUS_MAX) return toast(`Up to ${FOCUS_MAX} This week words. Take the star off one first.`);
+      w.focus = !w.focus; w.updatedAt = now();
+      try { await putOne('words', w); toast(w.focus ? 'Starred for This week.' : 'Taken off This week.'); } catch (err) { w.focus = !w.focus; toast('Could not save. ' + saveWhy(err)); }
+      render(); break;
+    }
     case 'open': go({ name: 'word', id: b.dataset.id }); break;
     case 'new-word': S.draft = { word: S.route.name === 'dict' ? S.q.trim() : '', category: S.cat !== 'All' ? S.cat : 'Other', pending: null }; go({ name: 'new' }); break;
     case 'cap': { const cap = await captureFlow(b.dataset.kind); if (cap && S.draft) { setPending(cap); render(); } break; }
@@ -1784,6 +1954,7 @@ document.addEventListener('click', async (e) => {
     case 'cover': { const w = curWord(); w.coverId = b.dataset.v; await putOne('words', w); toast('This one is on the card now.'); render(); break; }
     case 'check': { if (!(await adult())) return; const w = curWord(); const v = w.versions.find((x) => x.id === b.dataset.v); v.checked = !v.checked; await putOne('words', w); render(); break; }
     case 'edit-word': await editWordFlow(curWord()); break;
+    case 'ref-builtin': { const w = curWord(); if (!w) return; const bl = await pickBuiltin(w.word); if (bl) await setReference(w, bl); break; }
     case 'ref-file': { const w = curWord(); const f = await pickFile('image/*'); if (f && f.kind === 'photo') await setReference(w, f.blob); break; }
     case 'ref-paste': {
       try {
@@ -1897,6 +2068,10 @@ document.addEventListener('input', (e) => {
   }
   else if (S.sltDraft && t.id === 'sltQ') { S.sltDraft.q = t.value; const pk = $('#sltPicks'); pk.innerHTML = sltPicksHTML(); hydrate(pk); }
   else if (S.sltDraft && t.id === 'sltOther') { S.sltDraft.other = t.value; if (t.value.trim()) { S.sltDraft.wordId = null; $$('.pick').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); }); } }
+  else if (S.ql && t.id === 'qlOther') {
+    S.ql.other = t.value; if (t.value.trim()) { S.ql.wordId = null; $$('[data-act="ql-word"]').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); }); }
+    const sb = $('#qlSave'); if (sb) sb.disabled = !(S.ql.wordId || S.ql.other.trim());
+  }
   else if (S.sltDraft && t.id === 'sltNote') S.sltDraft.note = t.value;
   else if (S.sltDraft && t.id === 'sltBy') S.sltDraft.loggedBy = t.value;
   else if (S.sltDraft && t.id === 'sltAt') S.sltDraft.at = t.value;
