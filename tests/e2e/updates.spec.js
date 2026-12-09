@@ -13,7 +13,11 @@ test('a stuck old copy clears itself once at a safe moment, and keeps saved data
   await page.goto('/');
   await page.evaluate(() => navigator.serviceWorker.ready);
   // pretend the server has a newer build than this page
-  await page.route('**/version.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ build: '29991231235959' }) }));
+  // (inside the page: WebKit's page.route can't see requests made under a service worker)
+  await page.addInitScript(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = (u, o) => String(u).includes('version.json') ? Promise.resolve(new Response(JSON.stringify({ build: '29991231235959' }), { headers: { 'Content-Type': 'application/json' } })) : real(u, o);
+  });
   let loads = 0; page.on('load', () => { loads++; });
   await page.evaluate(() => localStorage.setItem('marker', 'kept'));
   await page.reload();
