@@ -8,6 +8,22 @@ import { checks, APP_VERSION } from '../selfcheck.js';
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LAST_KEY = 'hub-devkit-last';
+const OUTBOX_KEY = 'hub-devkit-outbox';
+
+/* Send the finished report to the site's Netlify form, where Claude reads it.
+ * If the iPad is offline, keep it and try again next time the tester opens. */
+export async function sendReport(entry) {
+  const body = new URLSearchParams({ 'form-name': 'devkit-report', summary: entry.summary, device: entry.device, report: entry.report }).toString();
+  const r = await fetch('/', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+  if (!r.ok) throw new Error('The site answered ' + r.status);
+}
+function outbox() { try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch (e) { return []; } }
+function saveOutbox(list) { try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(list.slice(-10))); } catch (e) { /* ignore */ } }
+async function flushOutbox() {
+  const list = outbox(); const left = [];
+  for (const e of list) { try { await sendReport(e); } catch (err) { left.push(e); } }
+  saveOutbox(left); return list.length - left.length;
+}
 
 function deleteDB(name) { return new Promise((res) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => res(); }); }
 
@@ -29,7 +45,8 @@ export function openDevKit({ videoBps, pickMime, onClose }) {
       <span class="dk-sum" id="dkSum">Pick a feature, or run them all.</span>
       <button class="btn primary" data-dk="all">Run all</button>
       <button class="btn" data-dk="stop" hidden>Stop</button>
-      <button class="btn" data-dk="copy" disabled>Copy report for Claude</button>
+      <span class="dk-send" id="dkSend" aria-live="polite"></span>
+      <button class="btn" data-dk="copy" disabled>Copy report</button>
       <button class="btn ghost" data-dk="close" aria-label="Close tester">✕</button>
     </header>
     <div class="dk-body">
@@ -39,6 +56,7 @@ export function openDevKit({ videoBps, pickMime, onClose }) {
       <div class="dk-stage"><div class="dk-stagelabel">Test copy with made-up students. Real student work is not touched.</div><iframe id="dkFrame" title="App under test" allow="camera" src="about:blank"></iframe></div>
     </div>`;
   document.body.appendChild(root);
+  if (outbox().length && navigator.onLine) flushOutbox().then((n) => { if (n) { const el = root.querySelector('#dkSend'); el.textContent = `Sent ${n} earlier report${n === 1 ? '' : 's'} to Claude ✓`; el.className = 'dk-send ok'; } });
   document.body.classList.add('dk-open');
   const frame = root.querySelector('#dkFrame');
   const d = new Driver(frame);
@@ -108,6 +126,13 @@ export function openDevKit({ videoBps, pickMime, onClose }) {
     root.querySelectorAll('[data-dk="one"],[data-dk="all"]').forEach((b) => { b.disabled = false; });
     summary();
     try { localStorage.setItem(LAST_KEY, JSON.stringify({ at: new Date().toISOString(), report: report() })); } catch (e) { /* ignore */ }
+    if (results.size) {
+      const sendEl = root.querySelector('#dkSend');
+      const entry = { summary: root.querySelector('#dkSum').textContent, device: `${navigator.userAgent} | ${innerWidth}x${innerHeight}`, report: report() };
+      sendEl.textContent = 'Sending to Claude…'; sendEl.className = 'dk-send';
+      try { await sendReport(entry); sendEl.textContent = 'Sent to Claude ✓'; sendEl.className = 'dk-send ok'; }
+      catch (e) { saveOutbox([...outbox(), entry]); sendEl.textContent = 'Not sent yet (no internet?). It will send next time.'; sendEl.className = 'dk-send wait'; }
+    }
   }
 
   function report() {
@@ -133,7 +158,7 @@ export function openDevKit({ videoBps, pickMime, onClose }) {
       const text = report();
       try { await navigator.clipboard.writeText(text); b.textContent = 'Copied ✓'; }
       catch (err) { if (navigator.share) { try { await navigator.share({ title: 'ASL Hub Dev Kit report', text }); } catch (e2) { /* cancelled */ } } else { const ta = document.createElement('textarea'); ta.value = text; ta.className = 'dk-copy'; root.querySelector('.dk-top').after(ta); ta.select(); } }
-      setTimeout(() => { b.textContent = 'Copy report for Claude'; }, 2500);
+      setTimeout(() => { b.textContent = 'Copy report'; }, 2500);
     }
   });
   return { run: () => run(suites), report, root };

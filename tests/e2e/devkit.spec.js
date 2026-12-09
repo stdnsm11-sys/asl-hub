@@ -32,6 +32,8 @@ test('Dev Kit: one feature runs on its own', async ({ page }) => {
 test('Dev Kit: Run all passes every feature and leaves real data alone', async ({ page, context, browserName }) => {
   test.setTimeout(180000);
   if (browserName === 'chromium') await context.grantPermissions(['camera', 'clipboard-read', 'clipboard-write']);
+  const posts = [];
+  await page.route('**/', (r) => { if (r.request().method() === 'POST') { posts.push(r.request().postData()); return r.fulfill({ status: 200, body: 'ok' }); } return r.fallback(); });
   const before = await openKit(page);
   await page.getByRole('button', { name: 'Run all' }).click();
   await expect(page.getByRole('button', { name: 'Run all' })).toBeEnabled({ timeout: 170000 });
@@ -39,11 +41,18 @@ test('Dev Kit: Run all passes every feature and leaves real data alone', async (
   const failed = rows.filter(([id, cls]) => !/dk-(pass|warn)/.test(cls) && !(id === 'video' && browserName !== 'chromium'));
   expect(failed, JSON.stringify(failed, null, 1)).toEqual([]);
   if (browserName === 'chromium') {
-    await page.getByRole('button', { name: 'Copy report for Claude' }).click();
+    await page.getByRole('button', { name: 'Copy report' }).click();
     const text = await page.evaluate(() => navigator.clipboard.readText());
     expect(text).toContain('ASL Hub Dev Kit report');
     expect(text).toContain('[PASS] Grown-up lock and PIN');
   }
+  // the report sends itself to the site's Netlify form, with no student data
+  await expect(page.locator('#dkSend')).toHaveText('Sent to Claude ✓');
+  expect(posts.length).toBe(1);
+  const form = new URLSearchParams(posts[0]);
+  expect(form.get('form-name')).toBe('devkit-report');
+  expect(form.get('report')).toContain('ASL Hub Dev Kit report');
+  expect(form.get('summary')).toMatch(/passed/);
   const after = await page.evaluate(`(${snapshot.toString()})(indexedDB)`);
   expect(after.counts).toEqual(before.counts);
   expect(after.mediaSums).toEqual(before.mediaSums);
