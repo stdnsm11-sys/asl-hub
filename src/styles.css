@@ -279,3 +279,13 @@ body.grown{background:#EEF0F4}
 .frameguide{position:absolute;inset:4% 10% 0;pointer-events:none;transition:opacity .3s}
 .frameguide svg{width:100%;height:100%}
 .camstage.rec .frameguide{opacity:0}
+/* 🩺 self-check */
+.checkbtn{margin-left:auto;min-height:48px}
+.scsheet{max-width:640px;width:100%}
+.scList{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px;max-height:50vh;overflow:auto}
+.scList li{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--card)}
+.scList small{display:block;color:var(--muted);margin-top:2px}
+.scic{flex:0 0 32px;height:32px;border-radius:16px;display:grid;place-items:center;font-weight:700;color:#fff;background:var(--muted)}
+.sc-pass .scic{background:var(--green)}.sc-fail .scic{background:var(--red,#B42318)}.sc-warn .scic{background:var(--orange)}
+.scsum{font-weight:700;font-size:1.15rem;margin:12px 0 8px}
+.scsum.sc-pass{color:var(--green)}.scsum.sc-fail{color:var(--red,#B42318)}.scsum.sc-warn{color:#8A4A00}

@@ -1,6 +1,7 @@
 import { openDB, getMeta, DB_VERSION } from './db.js';
 import { registerSW } from 'virtual:pwa-register';
 import { makePinRecord, checkPin } from './pin.js';
+import { runSelfCheck, lastSelfCheck } from './selfcheck.js';
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -271,6 +272,7 @@ function topbar() {
     <nav class="tabs" aria-label="Grown-up">${tab('review', 'Review', 'check', 'go-review', n ? ` <span class="badge" aria-label="${n} waiting">${n}</span>` : '')}${tab('slt', 'Tracking', 'chart', 'go-slt')}${tab('manage', 'Manage', 'hand', 'go-manage')}${tab('settings', 'Settings &amp; backups', 'gear', 'go-settings')}</nav>
     <button class="btn primary" data-act="grown-exit">${icon('back', 20)} Back to ${pr ? esc(pr.name) : 'students'}</button>
     ${net}
+    <button class="btn checkbtn" data-act="selfcheck" aria-label="Self-check: test this device"><span aria-hidden="true">🩺</span> Check</button>
   </header>`;
   }
   const showNav = r !== 'who' && !!pr;
@@ -608,6 +610,52 @@ async function fillStorageInfo() {
       ss.textContent = !m ? `Version ${DB_VERSION}.` : m.migratedFrom ? `Version ${m.version}. Moved from the old app on ${fmtDate(m.migratedAt)} with nothing lost: ${what}.` : `Version ${m.version}. Started fresh on ${fmtDate(m.migratedAt)}.`;
     }
   } catch (e) { /* ignore */ }
+}
+
+/* ---------- 🩺 self-check (grown-up area, top right) ---------- */
+function openSelfCheck() {
+  const last = lastSelfCheck();
+  const el = openLayer(`<div class="sheet scsheet" role="dialog" aria-labelledby="scT">
+    <div class="row spread"><h2 id="scT"><span aria-hidden="true">🩺</span> Check this device</h2><button class="btn ghost" data-sc="close">${icon('x')} Close</button></div>
+    <p class="muted" style="margin:4px 0 10px">Tests what only a real iPad can show: offline, storage, fonts, camera and video size. It uses a separate test file and never touches student work. Takes about 15 seconds.</p>
+    <label class="setrow"><span><b>Include the camera test</b><small>Records 3 seconds of video that is thrown away, never saved.</small></span><input type="checkbox" class="sw" id="scCam" checked></label>
+    <div class="row" style="margin:10px 0"><button class="btn primary big" data-sc="run">${icon('play')} Run the check</button>${last ? `<button class="btn" data-sc="last">Show last result (${fmtDate(last.at)} ${fmtTime(last.at)})</button>` : ''}</div>
+    <ol class="scList" id="scList" aria-live="polite"></ol>
+    <div id="scOut" hidden><p id="scSum" class="scsum"></p>
+      <div class="row"><button class="btn blue big" data-sc="copy">${icon('file')} Copy results for Claude</button><button class="btn" data-sc="share">${icon('upload')} Share</button></div>
+      <p class="muted" style="margin:6px 0 0">The results have no student names or data. Paste them into the Claude thread.</p></div>
+  </div>`);
+  let report = '';
+  const draw = (results, runningName) => {
+    const ic = { pass: '✓', fail: '✗', warn: '!', skip: '–' };
+    $('#scList', el).innerHTML = results.map((r) => `<li class="sc-${r.status}"><span class="scic" aria-hidden="true">${ic[r.status]}</span><span><b>${esc(r.name)}</b><small>${esc(r.detail)}</small></span></li>`).join('') + (runningName ? `<li class="sc-run"><span class="scic" aria-hidden="true">…</span><span><b>${esc(runningName)}</b><small>Checking…</small></span></li>` : '');
+  };
+  const done = (results, rep) => {
+    report = rep; draw(results);
+    const n = (st) => results.filter((r) => r.status === st).length;
+    const sum = $('#scSum', el); sum.className = 'scsum ' + (n('fail') ? 'sc-fail' : n('warn') ? 'sc-warn' : 'sc-pass');
+    sum.textContent = n('fail') ? `${n('fail')} problem${n('fail') === 1 ? '' : 's'} found. ${n('pass')} passed.` : n('warn') ? `All working, with ${n('warn')} thing${n('warn') === 1 ? '' : 's'} to fix. ${n('pass')} passed.` : `All ${n('pass')} checks passed.`;
+    $('#scOut', el).hidden = false;
+  };
+  el.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-sc]'); if (!b) return;
+    const k = b.dataset.sc;
+    if (k === 'close') closeLayer(el);
+    if (k === 'last' && last) done(last.results, last.report);
+    if (k === 'run') {
+      b.disabled = true; $('#scOut', el).hidden = true;
+      const { results, report: rep } = await runSelfCheck({ videoBps: VIDEO_BPS, pickMime, camera: $('#scCam', el).checked }, (c, sofar) => draw(sofar, c.name));
+      b.disabled = false; done(results, rep);
+    }
+    if (k === 'copy') {
+      try { await navigator.clipboard.writeText(report); toast('Copied. Paste it into the Claude thread.'); }
+      catch (e) { const ta = document.createElement('textarea'); ta.value = report; el.querySelector('.sheet').appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('Copied.'); } catch (e2) { toast('Select the text below and copy it.'); } }
+    }
+    if (k === 'share') {
+      if (navigator.share) { try { await navigator.share({ title: 'ASL Hub self-check', text: report }); } catch (e) { /* cancelled */ } }
+      else toast('Sharing is not available here. Use Copy instead.');
+    }
+  });
 }
 
 /* ---------- layers, toast, confirm ---------- */
@@ -1601,6 +1649,7 @@ document.addEventListener('click', async (e) => {
     case 'go-manage': if (await adult()) { S.grown = true; go({ name: 'manage' }); } break;
     case 'grown-exit': S.grown = false; S.adultUntil = 0; go({ name: me() ? 'home' : 'who' }); break;
     case 'go-messages': go({ name: 'messages' }); break;
+    case 'selfcheck': openSelfCheck(); break;
     case 'v-slow': case 'v-loop': {
       const vid = b.closest('.vwrap') && b.closest('.vwrap').querySelector('video'); if (!vid) break;
       const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(on));
