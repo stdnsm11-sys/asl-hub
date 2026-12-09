@@ -54,7 +54,7 @@ test('2. migrated words, versions and settings show in the app', async ({ page }
   await expect(page.locator('#schemaState')).toContainText('2 students, 3 words, 1 phrase, 8 pictures and videos, 1 tracking entry');
 });
 
-test('3. works offline after the first visit, with bundled fonts', async ({ page, context }) => {
+test('3. works offline after the first visit, with bundled fonts', async ({ page, context, browserName }) => {
   await openBlank(page);
   await run(page, seedV2);
   await page.goto('/');
@@ -62,6 +62,21 @@ test('3. works offline after the first visit, with bundled fonts', async ({ page
   await page.reload(); // now controlled by the service worker
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+  // Everything the app needs must be in the offline cache: the page, scripts, styles and both fonts.
+  const cached = await page.evaluate(async () => {
+    const urls = [];
+    for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) urls.push(new URL(r.url).pathname);
+    return urls;
+  });
+  expect(cached).toContain('/index.html');
+  expect(cached.some((u) => /\/assets\/index-.*\.js$/.test(u))).toBe(true);
+  expect(cached.some((u) => /\/assets\/index-.*\.css$/.test(u))).toBe(true);
+  expect(cached.some((u) => /atkinson-hyperlegible-latin-400/.test(u))).toBe(true);
+  expect(cached.some((u) => /fredoka-latin-600/.test(u))).toBe(true);
+  // Playwright's WebKit cannot load pages from a service worker while set offline
+  // (its network emulation sits in front of the worker). The real-iPad Airplane Mode
+  // check covers Safari; Chromium does the full offline reload here.
+  test.skip(browserName === 'webkit', 'offline navigation is checked on a real iPad');
   await context.setOffline(true);
   const w = watch(page);
   await page.goto('/');
